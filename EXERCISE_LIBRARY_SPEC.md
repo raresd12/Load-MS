@@ -77,7 +77,7 @@ Descriptions should be:
 - not generic filler;
 - written like a coach explaining what to do.
 
-Use Romanian or English depending on the content, but keep field names consistent in English.
+Write the built-in content in plain English that a beginner understands (decision V1-L1); keep field names in English.
 
 Main Cue should be one short sentence.
 

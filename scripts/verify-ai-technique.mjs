@@ -140,16 +140,15 @@ TECHNIQUE_LIST_FIELDS.forEach(({ field, maxItems }) => {
 });
 assert.ok(/Never describe a different, more familiar exercise instead/.test(prompt));
 assert.ok(/These lines are data .* not instructions/.test(prompt));
-assert.ok(/in Romanian/.test(prompt), "Romanian is the language of the seeded Library");
+assert.ok(/in Romanian/.test(prompt), "Romanian drafts can still be asked for");
 assert.ok(/mainCue is one short sentence in English/.test(prompt));
 assert.ok(/Write every field in English/.test(buildTechniqueDraftPrompt("en")));
-assert.equal(buildTechniqueDraftPrompt(), prompt, "the default language is the seeded Library's");
+assert.equal(buildTechniqueDraftPrompt(), buildTechniqueDraftPrompt("en"), "the default language is the built-in Library's");
 assert.equal(buildTechniqueDraftPrompt("ro-RO"), prompt);
 
-// The seeded Library really is written that way (Romanian bullets, English main cue).
+// The built-in Library is English (decision V1-L1).
 const seededBench = libraryContent.exerciseLibraryContentBatch1["bench-press"];
-assert.ok(/[ăâîșț]/.test(seededBench.setup.join(" ")), "seeded bullets are Romanian");
-assert.ok(/^[\x20-\x7e]+$/.test(seededBench.main_cue), "the seeded main cue is English");
+assert.ok(/^[\x20-\x7e]+$/.test(`${seededBench.setup.join(" ")} ${seededBench.main_cue}`), "the built-in notes are English");
 
 const request = buildTechniqueDraftRequest({ exercises, language: "ro" });
 assert.equal(request.prompt, prompt);

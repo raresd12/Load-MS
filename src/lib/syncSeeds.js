@@ -1,4 +1,4 @@
-import { buildDefaultSeedCollections } from "./programStorage.js";
+import { buildDefaultSeedCollections, fillBuiltInLibraryTexts } from "./programStorage.js";
 import { getCollection } from "./repository.js";
 import { canonicalJson, recordIdOf, recordKey } from "./syncRecords.js";
 
@@ -16,6 +16,8 @@ import { canonicalJson, recordIdOf, recordKey } from "./syncRecords.js";
 // - "deviceDefault": this device still has the default, the account changed
 //   it -> the account's version is taken, nothing is kept aside;
 // - null: anything else (the H6-9 rule applies).
+// A built-in Library record is compared as the current app would fill it, so
+// the untouched texts of an older version count as the default (V1-L1).
 // Pure: no storage, no network.
 // ---------------------------------------------------------------------------
 
@@ -88,8 +90,12 @@ export function classifySeedPair(key, deviceBody, accountBody, index = getDefaul
     return null;
   }
 
-  const deviceText = seedComparableText(deviceBody);
-  const accountText = seedComparableText(accountBody);
+  const comparableText = (body) =>
+    seedComparableText(
+      isPlainObject(body) && key === recordKey("exerciseLibrary", body.id) ? fillBuiltInLibraryTexts(body) : body,
+    );
+  const deviceText = comparableText(deviceBody);
+  const accountText = comparableText(accountBody);
 
   if (deviceText === accountText) {
     return SEED_PAIR_KINDS.same;

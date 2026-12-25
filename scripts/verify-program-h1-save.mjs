@@ -47,7 +47,7 @@ const {
   seedDefaultProgramIfNeeded,
   upsertProgramProgressionsFromPlan,
 } = await import("../src/lib/programStorage.js");
-const { getStorageIssues, readStorage, STORAGE_KEYS } = await import("../src/lib/storage.js");
+const { getStorageIssues, readStorage, STORAGE_KEYS, writeStorage } = await import("../src/lib/storage.js");
 
 function snapshotKeys() {
   return Object.fromEntries([...storage.store.entries()]);
@@ -138,7 +138,9 @@ try {
   assert.deepEqual(stripTime(viaPure), stripTime(viaLegacy), "pure path equals legacy upsert");
 
   // Reset progressions to the seeded state for the transaction fixtures.
-  storage.setItem(STORAGE_KEYS.programProgressions, JSON.stringify(legacyStore));
+  // Through writeStorage: text the app itself stores is never made shorter by a
+  // failed save, so the byte-for-byte checks below stay exact.
+  writeStorage(STORAGE_KEYS.programProgressions, legacyStore);
 
   // ------------------------------------------------------------------
   // Failure on the LAST key (programStates) leaves sessions untouched.

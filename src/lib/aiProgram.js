@@ -2187,7 +2187,7 @@ export function mapGeminiError(status, apiMessage) {
   }
 
   if (status === 429) {
-    return "The free Gemini quota is used up for now. Wait a minute and retry - the daily limit resets around 10:00 in Romania.";
+    return "The free Gemini quota is used up for now. Wait a minute and try again, or come back tomorrow if the daily limit is reached.";
   }
 
   if (status >= 500) {
