@@ -285,9 +285,11 @@ const xlsxSource = await readSourceFile(fileLike("program.xlsx", "", xlsxBytes))
   assert.equal(getProgramFileRejection("share", ""), "");
 
   for (const name of ["plan.docx", "plan.xlsx", "plan.pdf", "plan.doc", "plan.xls", "plan.odt", "photo.png", "photo.jpg"]) {
-    const message = getProgramFileRejection(name, "");
+    const message = getProgramFileRejection(name, "", { offerAssistant: true });
     assert.ok(message.includes(PROGRAM_FILE_DOCUMENT_HINT), `${name}: ${message}`);
     assert.ok(message.includes(name));
+    // Without the AI features the message does not send anyone to them (V1-G1).
+    assert.equal(getProgramFileRejection(name, ""), `"${name}" is not a program file (.json exported by this app).`);
   }
 }
 
@@ -481,8 +483,9 @@ const newExercises = listNewExercisesOfShare(extraction.share, extraction.previe
 // Technique drafts: request, approval per exercise, save
 // ------------------------------------------------------------------
 const libraryBefore = JSON.stringify(getExerciseLibrary());
-assert.equal(detectLibraryLanguage(getExerciseLibrary()), "ro", "the seeded Library is Romanian");
-assert.equal(detectLibraryLanguage([]), "ro");
+assert.equal(detectLibraryLanguage(getExerciseLibrary()), "en", "the built-in Library is English");
+assert.equal(detectLibraryLanguage([]), "en");
+assert.equal(detectLibraryLanguage([{ setup: "- ține umerii jos și spatele drept\n- nu lăsa bara să cadă" }]), "ro");
 assert.equal(
   detectLibraryLanguage([{ setup: "- keep the bar over your feet\n- brace with your core", howToDoIt: "- pull the bar from the floor" }]),
   "en",

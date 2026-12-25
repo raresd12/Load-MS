@@ -6,7 +6,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Visual refresh, decisions HV-9 and HV-10: every page is restyled with the
-// Track A component classes, and the copy stays exactly as it was.
+// Track A component classes. The word-for-word copy comparison with main that
+// guarded the refresh itself is retired (decision V1-Q1).
 // - every src/pages/*.jsx uses `card` and `label` (or `label-accent`);
 // - no raw palette colour utility or arbitrary colour value in the shell, the
 //   pages or the workout components (the full sweep is
@@ -16,9 +17,7 @@ import { fileURLToPath } from "node:url";
 //   renders its values through StepperInput, whose value field is
 //   `field field-lg`; the session RPE field of the Workout Log is `field-lg`;
 // - App.jsx keys a `page-enter` wrapper on the active tab and the nav items
-//   use `nav-item`;
-// - the visible copy of every page on main (JSX text plus copy attributes)
-//   is still there, word for word (at least 30 strings are compared).
+//   use `nav-item`.
 // Source check only (@babel/parser + @babel/traverse); nothing is executed.
 // HV_PAGES_TARGET_REF=<ref> reads the checked files from that git ref instead
 // of the working tree, so `HV_PAGES_TARGET_REF=main` shows the check failing
@@ -31,7 +30,6 @@ const traverse = traverseModule.default ?? traverseModule;
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const normalise = (text) => text.replace(/\r\n/g, "\n");
-const collapse = (text) => text.replace(/\s+/g, " ").trim();
 
 function ast(code, file) {
   try {
@@ -68,32 +66,6 @@ function classTokens(code, file = "<inline>") {
   return tokens;
 }
 
-const COPY_ATTRIBUTES = new Set(["label", "title", "body", "placeholder", "aria-label", "emptyLabel", "detail"]);
-
-/** Visible copy: JSX text and the string values of copy attributes, whitespace collapsed. */
-function copyStrings(code, file = "<inline>") {
-  const strings = new Set();
-  const keep = (text) => {
-    const value = collapse(text);
-    if (value.length >= 8 && /[A-Za-z]{3}/.test(value)) {
-      strings.add(value);
-    }
-  };
-  traverse(ast(code, file), {
-    JSXText(nodePath) {
-      keep(nodePath.node.value);
-    },
-    JSXAttribute(nodePath) {
-      const name = nodePath.node.name?.name;
-      const value = nodePath.node.value;
-      if (COPY_ATTRIBUTES.has(name) && value?.type === "StringLiteral") {
-        keep(value.value);
-      }
-    },
-  });
-  return strings;
-}
-
 // Palette shades and arbitrary colour values (same families as the legacy sweep).
 const FAMILIES = [
   "slate", "gray", "zinc", "neutral", "stone",
@@ -111,8 +83,6 @@ const rawColours = (code) => [...(code.match(PALETTE) ?? []), ...(code.match(ARB
   const tokens = classTokens('const a = "card p-3"; <p className={`label ${x ? "pill-good" : ""}`}>Hi</p>');
   assert.ok(tokens.has("card") && tokens.has("label") && tokens.has("pill-good"));
   assert.ok(!tokens.has("card-inset"));
-  const copy = copyStrings('<div title="Open Settings now"><p>\n  Saved workouts will\n  appear here.\n</p><b>{x}</b><i>ok</i></div>');
-  assert.deepEqual([...copy].sort(), ["Open Settings now", "Saved workouts will appear here."]);
   assert.deepEqual(rawColours('className="bg-zinc-900 text-lime-300/80 bg-[#111111] text-text-1 bg-surface-1"'), [
     "bg-zinc-900",
     "text-lime-300/80",
@@ -182,31 +152,6 @@ for (const file of ["src/App.jsx", ...pages, ...workoutComponents]) {
   assert.ok(classTokens(app, "App.jsx").has("nav-item"), "App.jsx nav buttons use .nav-item");
 }
 
-// 5. Copy is unchanged: every visible string of every page on main is still there.
-let compared = 0;
-const probe = git(["--version"]);
-const base = probe.status === 0 ? ["main", "origin/main"].find((ref) => git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).status === 0) : null;
-if (!base) {
-  console.log("UI HV pages: copy comparison SKIPPED (git or main unavailable).");
-} else {
-  const missing = [];
-  for (const page of pages) {
-    const before = git(["show", `${base}:${page}`]);
-    if (before.status !== 0) {
-      continue;
-    }
-    const now = copyStrings(read(page), page);
-    for (const text of copyStrings(normalise(before.stdout), `${base}:${page}`)) {
-      compared += 1;
-      if (!now.has(text)) {
-        missing.push(`${page}: ${JSON.stringify(text)}`);
-      }
-    }
-  }
-  assert.ok(compared >= 30, `at least 30 copy strings sampled from ${base} (got ${compared})`);
-  assert.deepEqual(missing, [], `copy strings from ${base} missing now:\n${missing.join("\n")}`);
-}
-
 console.log(
-  `UI HV pages verification passed (${pages.length} pages use .card and .label, ${workoutComponents.length + pages.length + 1} files free of raw colours, ${compared} copy strings unchanged${targetRef ? `, target ${targetRef}` : ""}).`,
+  `UI HV pages verification passed (${pages.length} pages use .card and .label, ${workoutComponents.length + pages.length + 1} files free of raw colours${targetRef ? `, target ${targetRef}` : ""}).`,
 );

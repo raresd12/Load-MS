@@ -1,54 +1,72 @@
 import { useEffect, useRef, useState } from "react";
+import { Volume2, VolumeX } from "lucide-react";
 import { formatRestClock } from "../../lib/rest.js";
+import { playRestSound } from "../../lib/restSound.js";
+import { readRestProgress, REST_DONE_VISIBLE_MS } from "../../lib/restTimer.js";
 
-function formatRestTimerSeconds(totalSeconds) {
-  return formatRestClock(totalSeconds);
-}
+// A rest that ended while the app was closed or in the background is shown,
+// not announced late.
+const ANNOUNCE_WITHIN_MS = 3000;
 
-export default function RestTimerBar({ timer, onDismiss, onExtend, onUseMin }) {
+export default function RestTimerBar({
+  timer,
+  isSoundOn = true,
+  onDismiss,
+  onExtend,
+  onUseMin,
+  onToggleSound,
+}) {
   const [now, setNow] = useState(() => Date.now());
-  const hasVibratedRef = useRef(false);
+  const announcedEndRef = useRef(null);
 
   useEffect(() => {
     if (!timer) {
       return undefined;
     }
 
-    hasVibratedRef.current = false;
     setNow(Date.now());
     const intervalId = window.setInterval(() => setNow(Date.now()), 500);
 
     return () => window.clearInterval(intervalId);
-  }, [timer?.key, timer?.endsAt]);
+  }, [timer?.startedAt, timer?.endsAt]);
 
-  const remainingSeconds = timer ? Math.ceil((timer.endsAt - now) / 1000) : 0;
-  const isDone = timer ? remainingSeconds <= 0 : false;
+  const { secondsLeft, isDone, progress } = timer
+    ? readRestProgress(timer, now)
+    : { secondsLeft: 0, isDone: false, progress: 0 };
 
   useEffect(() => {
     if (!timer || !isDone) {
       return undefined;
     }
 
-    if (!hasVibratedRef.current) {
-      hasVibratedRef.current = true;
-      try {
-        navigator.vibrate?.([200, 100, 200]);
-      } catch {
-        // Vibration is best-effort only.
+    if (announcedEndRef.current !== timer.endsAt) {
+      announcedEndRef.current = timer.endsAt;
+
+      if (Date.now() - timer.endsAt < ANNOUNCE_WITHIN_MS) {
+        try {
+          navigator.vibrate?.([200, 100, 200]);
+        } catch {
+          // Vibration is best-effort only.
+        }
+
+        if (isSoundOn) {
+          playRestSound();
+        }
       }
     }
 
-    const timeoutId = window.setTimeout(onDismiss, 8000);
+    const timeoutId = window.setTimeout(
+      onDismiss,
+      Math.max(0, timer.endsAt + REST_DONE_VISIBLE_MS - Date.now()),
+    );
     return () => window.clearTimeout(timeoutId);
-  }, [timer, isDone, onDismiss]);
+  }, [timer, isDone, isSoundOn, onDismiss]);
 
   if (!timer) {
     return null;
   }
 
-  const progress = isDone
-    ? 1
-    : Math.min(1, Math.max(0, 1 - remainingSeconds / timer.restSeconds));
+  const SoundIcon = isSoundOn ? Volume2 : VolumeX;
 
   return (
     <div data-fixed-bottom-bar="rest-timer" className="rest-timer-safe fixed inset-x-0 z-30 px-3 [--rest-timer-bottom:84px] sm:px-6 sm:[--rest-timer-bottom:76px]">
@@ -58,22 +76,37 @@ export default function RestTimerBar({ timer, onDismiss, onExtend, onUseMin }) {
         }`}
       >
         <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
+          <div className="min-w-0" role="status">
             <p className={`truncate text-xs font-medium ${isDone ? "text-accent-fg" : "text-text-3"}`}>
               {isDone ? "Rest done" : "Resting"} | {timer.exerciseName}
             </p>
-            <p className={`text-[22px] font-semibold tabular-nums ${isDone ? "" : "text-accent"}`}>
-              {isDone ? "Go!" : formatRestTimerSeconds(remainingSeconds)}
+            {/* The clock is not read out every second; "Rest done" is. */}
+            <p
+              aria-hidden={!isDone}
+              className={`text-[22px] font-semibold tabular-nums ${isDone ? "" : "text-accent"}`}
+            >
+              {isDone ? "Go!" : formatRestClock(secondsLeft)}
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2 max-[389px]:gap-1.5">
+            {!isDone && (
+              <button
+                type="button"
+                onClick={onToggleSound}
+                aria-pressed={isSoundOn}
+                aria-label="Sound when the rest is over"
+                className="focus-ring btn btn-ghost min-w-11 px-0"
+              >
+                <SoundIcon aria-hidden="true" size={18} />
+              </button>
+            )}
             {!isDone && timer.isRange && timer.restMin > 0 && (
-              <button type="button" onClick={onUseMin} className="btn btn-ghost px-3 text-[13px]">
+              <button type="button" onClick={onUseMin} className="btn btn-ghost px-3 text-[13px] max-[389px]:px-2">
                 Use {formatRestClock(timer.restMin)}
               </button>
             )}
             {!isDone && (
-              <button type="button" onClick={onExtend} className="btn btn-secondary px-3 text-[13px]">
+              <button type="button" onClick={onExtend} className="btn btn-secondary px-3 text-[13px] max-[389px]:px-2">
                 +30s
               </button>
             )}

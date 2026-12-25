@@ -38,9 +38,11 @@ const {
   formatSetTargetLabel,
   formatSetValueText,
   formatSetWeightText,
+  getNextSetIndex,
   getSetEntryDefaults,
   getSetEntryLabels,
   getSetEntryProfile,
+  getSetSlotDefaults,
   getSetValueKey,
   hasSetEntryValue,
   readDraftSetValue,
@@ -183,7 +185,8 @@ const legacyTimed = {
   assert.equal(chinLabels.weightHint, "optional");
   assert.equal(chinLabels.weightPlaceholder, "BW");
   assert.equal(chinLabels.showWeightInput, true);
-  assert.equal(chinLabels.weightInputType, "number");
+  // Text with a decimal keypad: a number field drops a decimal comma (V1-A17).
+  assert.equal(chinLabels.weightInputType, "text");
   assert.ok(chinLabels.notes.includes(ADDITIONAL_LOAD_NOTE));
 
   const splitLabels = getSetEntryLabels(getSetEntryProfile(split));
@@ -216,6 +219,25 @@ const legacyTimed = {
   assert.equal(hasSetEntryValue({ reps: "", seconds: "30", weight: "", rpe: "" }), true);
   assert.equal(hasSetEntryValue({ reps: "", weight: "", rpe: "" }), false);
   assert.equal(hasSetEntryValue(undefined), false);
+}
+
+// ---------------------------------------------------------------------------
+// The next set to log, and the weight it starts from
+// ---------------------------------------------------------------------------
+{
+  const empty = { reps: "", weight: "", rpe: "" };
+  const logged = { reps: "8", weight: "57.5", rpe: "9" };
+  assert.equal(getNextSetIndex([empty, empty, empty]), 0, "a new workout starts at set 1");
+  assert.equal(getNextSetIndex([logged, empty, empty]), 1);
+  assert.equal(getNextSetIndex([empty, logged, empty]), 0, "a skipped set comes first");
+  assert.equal(getNextSetIndex([logged, logged, logged]), 2, "all logged: the last set stays open");
+
+  const planExercise = { repsMin: 6, recommendedWeight: 62.5, targetRPE: 8 };
+  const slot = (sets, index, exercise = bench) => getSetSlotDefaults({ exercise, planExercise, sets, index });
+  assert.deepEqual(slot([empty, empty], 1), { value: "6", weight: "62.5", rpe: "8" }, "nothing logged yet: the plan");
+  assert.deepEqual(slot([logged, empty, empty], 2), { value: "6", weight: "57.5", rpe: "8" }, "the weight on the bar, not the plan's");
+  assert.deepEqual(slot([logged, empty], 0), { value: "6", weight: "62.5", rpe: "8" }, "a later set never looks at itself or at the ones after it");
+  assert.equal(slot([{ reps: "6", weight: "BW", rpe: "8" }, empty], 1, chin).weight, "", "bodyweight stays bodyweight");
 }
 
 // ---------------------------------------------------------------------------

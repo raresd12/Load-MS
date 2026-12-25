@@ -190,15 +190,12 @@ const setEntryView = read("src/lib/setEntryView.js");
 
 // --- fix round 2 wiring (H5-47, H5-54) ----------------------------------------------
 {
+  // The regeneration itself lives in historyChange.js (verify-history-change.mjs).
   const appCode = stripComments(app);
-  assert.ok(
-    /generateNextPlan\(day, latestSession, otherSessions, \{ regenerated: true \}\)/.test(appCode),
-    "applyHistoryChange regenerates from the session's own snapshot (H5-47)",
-  );
-  assert.ok(
-    !/generateNextPlan\(day, latestSession, otherSessions\)/.test(appCode),
-    "no regeneration under the deload / hold active now",
-  );
+  const historyChange = stripComments(read("src/lib/historyChange.js"));
+  assert.match(historyChange, /regenerated: true/, "a history change is judged by the session's own snapshot (H5-47)");
+  assert.match(appCode, /buildHistoryChange\(\{/, "App.jsx asks buildHistoryChange what follows from an edit or a delete");
+  assert.ok(!/generateNextPlan\(/.test(appCode), "App.jsx holds no second copy of the regeneration");
   const cardCode = stripComments(programCard);
   assert.ok(cardCode.includes("getProgramStateForDisplay(program.id)"), "the program card derives the week on read (H5-54)");
   assert.ok(!/getProgramState\(/.test(cardCode), "and never shows the stored week alone");

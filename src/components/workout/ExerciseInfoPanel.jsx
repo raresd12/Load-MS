@@ -6,6 +6,7 @@ import {
   isAiTechniqueDraftEntry,
   TECHNIQUE_DRAFT_BADGE,
 } from "../../lib/libraryReview.js";
+import { getSafeWebUrl } from "../../lib/safeUrl.js";
 
 /** Shown wherever AI technique notes are read before the owner reviewed them (H3-6, H3-9). */
 export function AiTechniqueBadge({ className = "" }) {
@@ -32,7 +33,7 @@ export function CheckVideoLink({ exercise, className = "", emptyLabel = "Check V
 
   return (
     <a
-      href={videoUrl}
+      href={getSafeWebUrl(videoUrl)}
       target="_blank"
       rel="noreferrer"
       className={`${className} focus-ring inline-flex min-h-11 items-center rounded-control text-sm font-semibold text-accent-soft underline underline-offset-4 hover:text-accent`}

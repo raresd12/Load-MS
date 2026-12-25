@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronDown, Info } from "lucide-react";
 import { getReadinessCopy } from "../components/readiness/readinessCopy.js";
 import Metric from "../components/ui/Metric.jsx";
+import ComebackNote from "../components/workout/ComebackNote.jsx";
 import DeloadCard from "../components/workout/DeloadCard.jsx";
 import ExerciseInfoPanel, { CheckVideoLink } from "../components/workout/ExerciseInfoPanel.jsx";
 import ExerciseOverrideControls from "../components/workout/ExerciseOverrideControls.jsx";
@@ -28,6 +29,7 @@ import {
 } from "../lib/prescriptionView.js";
 import { formatRest, formatWeight } from "../lib/progression.js";
 import { getPlanExercise, getStoredSetupCue } from "../lib/sessionNormalize.js";
+import { getSafeWebUrl } from "../lib/safeUrl.js";
 
 export default function WorkoutsPage({
   day,
@@ -37,6 +39,7 @@ export default function WorkoutsPage({
   programState,
   nextRecommendedDay,
   plan,
+  todayDateKey,
   todayReadinessEntry,
   todayReadinessSummary,
   setupCues,
@@ -238,6 +241,7 @@ export default function WorkoutsPage({
                     <WorkoutExerciseCard
                       key={exercise.id}
                       activeProgramId={activeProgram?.id}
+                      todayDateKey={todayDateKey}
                       exercise={exercise}
                       plan={plan}
                       setupCues={setupCues}
@@ -291,7 +295,7 @@ function WorkoutWarmupPanel({ day }) {
               </div>
               {item.videoUrl && (
                 <a
-                  href={item.videoUrl}
+                  href={getSafeWebUrl(item.videoUrl)}
                   target="_blank"
                   rel="noreferrer"
                   className="focus-ring btn btn-ghost inline-flex w-fit items-center underline underline-offset-4"
@@ -398,6 +402,7 @@ function WorkoutExerciseCard({
   activeProgramId,
   exercise,
   plan,
+  todayDateKey,
   setupCues,
   beatLastCue,
   onSetOverride,
@@ -410,7 +415,7 @@ function WorkoutExerciseCard({
   // read must not happen on every re-render of the card.
   const displayPlan = useMemo(
     () => getWorkoutExerciseRecommendation(activeProgramId, exercise, planExercise, plan.status),
-    [activeProgramId, exercise, planExercise, plan.status],
+    [activeProgramId, exercise, planExercise, plan.status, todayDateKey],
   );
   const setupCue = getStoredSetupCue(setupCues, exercise);
   const primaryCue = formatTechnicalValue(exercise.mainCue || setupCue || exercise.notes);
@@ -443,6 +448,7 @@ function WorkoutExerciseCard({
       <p className="mt-3 rounded-block bg-accent-tint px-3 py-2 text-sm font-semibold tabular-nums text-text-1">
         {prescriptionText}
       </p>
+      <ComebackNote comeback={displayPlan.comeback} />
 
       <div className="mt-3 hidden grid-cols-2 gap-2 sm:grid sm:grid-cols-5">
         <Metric label="Sets" value={displayPlan.sets} />

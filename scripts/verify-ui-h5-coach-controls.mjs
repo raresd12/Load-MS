@@ -104,6 +104,14 @@ const manual = view.buildManualOverrideRecord({ programId: "p1", programExercise
 assert.equal(manual.ok, true, manual.errors.join(" | "));
 assert.deepEqual(manual.record.prescription, { targetWeight: 62.5, targetSets: 3, targetReps: { min: 8, max: 10, label: null }, targetRPE: 8 });
 assert.equal(manual.record.remainingSessions, 1);
+// A decimal comma is a number too (phones in many languages type one).
+const commaManual = view.buildManualOverrideRecord({ programId: "p1", programExerciseId: "pe1", form: { ...manualForm, weight: " 62,5 ", rpe: "7,5" } });
+assert.deepEqual(commaManual.errors ?? [], []);
+assert.equal(commaManual.record.prescription.targetWeight, 62.5);
+assert.equal(commaManual.record.prescription.targetRPE, 7.5);
+["6,2,5", "62,5kg", ",", "1,000.5"].forEach((weight) =>
+  assert.equal(view.buildManualOverrideRecord({ programId: "p1", programExerciseId: "pe1", form: { ...manualForm, weight } }).ok, false, `${weight} is not a weight`),
+);
 const bwManual = view.buildManualOverrideRecord({ programId: "p1", programExerciseId: "pe1", form: { sessions: "2", weight: "bw", sets: "", repsMin: "", repsMax: "", rpe: "" } });
 assert.equal(bwManual.ok, true);
 assert.deepEqual(bwManual.record.prescription, { targetWeight: "BW" });

@@ -14,10 +14,15 @@ import { getMeasurementProfile, getMeasurementTargetRange, formatMeasurementRang
 import { isBodyweightText } from "./sessionLog.js";
 import {
   getRecommendedSetEntryDefaults,
+  getSetLimitMessage,
   isBlank,
   isValidRpeValue,
   isValidWeightEntry,
+  MISSING_WEIGHT_MESSAGE,
+  needsTypedWeight,
+  numberValue,
 } from "./sessionNormalize.js";
+import { formatDecimal, parseDecimal } from "./weightFormat.js";
 
 export const SET_VALUE_KEYS = Object.freeze({ reps: "reps", time: "seconds", distance: "meters" });
 export const SET_VALUE_STEPS = Object.freeze({ reps: 1, time: 5, distance: 10 });
@@ -116,7 +121,7 @@ export function getSetEntryLabels(profile) {
     weightLabel: optionalLoad || additional ? "+kg" : "Kg",
     weightHint: perDumbbell ? "per dumbbell" : optionalLoad ? "optional" : additional ? "added" : "",
     weightPlaceholder: optionalLoad ? "BW" : additional ? "+kg" : perDumbbell ? "kg each" : "kg",
-    weightInputType: "number",
+    weightInputType: "text",
     weightInputMode: "decimal",
     bodyweightLabel: bodyweightOnly ? "BW" : null,
     notes,
@@ -158,6 +163,24 @@ export function getSetEntryDefaults(exercise, planExercise, profile = getSetEntr
 }
 
 /**
+ * Form defaults of set `index`: the plan's, but with the weight of the last
+ * set logged before it in this workout, because that is what is on the bar.
+ */
+export function getSetSlotDefaults({ exercise, planExercise, sets, index, profile = getSetEntryProfile(exercise) }) {
+  const defaults = getSetEntryDefaults(exercise, planExercise, profile);
+  const previousSet = sets.slice(0, index).findLast((set) => !isBlank(set?.weight));
+
+  return previousSet ? { ...defaults, weight: formWeightFromStored(previousSet.weight, profile) } : defaults;
+}
+
+/** The set to log next: the first empty one, or the last when all are logged. */
+export function getNextSetIndex(sets) {
+  const index = sets.findIndex(isSetEntryEmpty);
+
+  return index === -1 ? sets.length - 1 : index;
+}
+
+/**
  * Form values { value, weight, rpe } of a draft set, or the defaults when the
  * set is untouched.
  */
@@ -173,6 +196,13 @@ export function readSetEntryValues(set, defaults, profile) {
   };
 }
 
+// A number as typed ("62,5") becomes a number a draft can hold ("62.5");
+// anything else is kept as it is for the validation message.
+function toNumberText(value) {
+  const typed = text(value).trim();
+  return parseDecimal(typed) === null ? typed : typed.replace(",", ".");
+}
+
 /**
  * The draft set patch for the form values: the count goes to the field of
  * the exercise's measurement and the other two are cleared; a bodyweight
@@ -181,7 +211,7 @@ export function readSetEntryValues(set, defaults, profile) {
  */
 export function toDraftSetPatch(values, profile) {
   const key = getSetValueKey(profile);
-  const weightText = text(values?.weight).trim();
+  const weightText = toNumberText(values?.weight);
   const bodyweightOnly = profile?.loadType === "bodyweight";
   const optionalLoad = profile?.loadType === "optionalExternal";
   const weight = bodyweightOnly
@@ -194,37 +224,51 @@ export function toDraftSetPatch(values, profile) {
     reps: "",
     seconds: "",
     meters: "",
-    [key]: text(values?.value).trim(),
+    [key]: toNumberText(values?.value),
     weight,
-    rpe: text(values?.rpe).trim(),
+    rpe: toNumberText(values?.rpe),
   };
 }
 
 /**
- * Save Set validation in the exercise's measurement; same leniency as the
- * H4 validateSetEntry (a blank field is fine, validateDraft decides at Save).
+ * Save Set validation in the exercise's measurement. A blank count or RPE is
+ * fine (validateDraft decides at Save Workout), but a set that needs a weight
+ * is reported here, where it was typed, and so is a value above the limits.
  */
 export function validateSetEntryValues(values, exercise, profile = getSetEntryProfile(exercise)) {
   const labels = getSetEntryLabels(profile);
+  const optionalLoad = profile?.loadType === "optionalExternal";
+  const weightText = text(values?.weight).trim();
   const errors = [];
+  const addLimitError = (label, field, value) => {
+    const message = getSetLimitMessage(field, value);
+
+    if (message) {
+      errors.push(`${label}: ${message}`);
+    }
+  };
 
   if (!isBlank(values?.value)) {
-    const parsed = Number(values.value);
-
-    if (!Number.isFinite(parsed) || parsed < 0) {
+    if (!(numberValue(values.value, -1) >= 0)) {
       errors.push(`${labels.valueLabel} must be 0 or higher.`);
+    } else {
+      addLimitError(labels.valueLabel, labels.valueKey, values.value);
     }
   }
 
-  if (labels.showWeightInput && !isBlank(values?.weight)) {
-    const weightText = String(values.weight).trim();
-    const valid =
-      profile?.loadType === "optionalExternal"
-        ? isBodyweightText(weightText) || (Number.isFinite(Number(weightText)) && Number(weightText) >= 0)
-        : isValidWeightEntry(weightText, exercise ?? {});
+  if (labels.showWeightInput && !weightText) {
+    if ((!isBlank(values?.value) || !isBlank(values?.rpe)) && needsTypedWeight(profile)) {
+      errors.push(MISSING_WEIGHT_MESSAGE);
+    }
+  } else if (labels.showWeightInput) {
+    const valid = optionalLoad
+      ? isBodyweightText(weightText) || numberValue(weightText, -1) >= 0
+      : isValidWeightEntry(weightText, exercise ?? {});
 
-    if (!valid) {
-      errors.push(profile?.loadType === "optionalExternal" ? "+kg must be a number or blank." : "Kg must be a valid number or BW.");
+    if (valid) {
+      addLimitError("Weight", "weight", weightText);
+    } else {
+      errors.push(optionalLoad ? "+kg must be a number or blank." : "Kg must be a valid number or BW.");
     }
   }
 
@@ -245,13 +289,13 @@ export function formatSetWeightText(weight, profile) {
     return "BW";
   }
 
-  const numericWeight = Number(weight);
+  const numericWeight = parseDecimal(weight);
 
-  if (!Number.isFinite(numericWeight)) {
+  if (numericWeight === null) {
     return String(weight);
   }
 
-  const formatted = Number.isInteger(numericWeight) ? numericWeight.toString() : numericWeight.toFixed(1);
+  const formatted = formatDecimal(numericWeight);
   const suffix = profile?.weightMode === "additional load" || profile?.loadType === "optionalExternal" ? "kg added" : "kg";
   return `${formatted}${suffix}`;
 }

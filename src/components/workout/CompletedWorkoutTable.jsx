@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import SectionShell from "../ui/SectionShell.jsx";
 import StepperInput from "./StepperInput.jsx";
-import UnifiedSetEntry from "./UnifiedSetEntry.jsx";
+import ComebackNote from "./ComebackNote.jsx";
+import UnifiedSetEntry, { WeightJumpNotice } from "./UnifiedSetEntry.jsx";
 import { adjustInputValue } from "../../lib/sessionNormalize.js";
 import { formatRest, formatWeight } from "../../lib/progression.js";
 import {
@@ -14,9 +15,9 @@ import {
   formatSetEntrySummary,
   formatSetEntryTotals,
   formatSetTargetLabel,
-  getSetEntryDefaults,
   getSetEntryLabels,
   getSetEntryProfile,
+  getSetSlotDefaults,
   hasSetEntryValue,
   readDraftSetValue,
   readSetEntryValues,
@@ -68,6 +69,7 @@ export default function CompletedWorkoutTable({
   draft,
   exerciseRefs,
   highlightedExerciseId,
+  lastWeights = {},
   onSaveSet,
   onTogglePainFlag,
   renderExerciseExtras,
@@ -124,6 +126,8 @@ export default function CompletedWorkoutTable({
                 </div>
               </div>
 
+              <ComebackNote comeback={planExercise.comeback} />
+
               {renderExerciseExtras?.(exercise, planExercise)}
 
               <div className="mt-3 space-y-3">
@@ -157,6 +161,7 @@ export default function CompletedWorkoutTable({
                     exercise={exercise}
                     planExercise={planExercise}
                     sets={draftExercise.sets}
+                    lastWeight={lastWeights[exercise.id] ?? null}
                     onSave={(index, values) => onSaveSet(exercise.id, index, values)}
                   />
                 </div>
@@ -164,6 +169,7 @@ export default function CompletedWorkoutTable({
                   exercise={exercise}
                   planExercise={planExercise}
                   sets={draftExercise.sets}
+                  lastWeight={lastWeights[exercise.id] ?? null}
                   onSave={(index, values) => onSaveSet(exercise.id, index, values)}
                 />
               </div>
@@ -175,7 +181,7 @@ export default function CompletedWorkoutTable({
   );
 }
 
-function DesktopSetCardGrid({ exercise, planExercise, sets, onSave }) {
+function DesktopSetCardGrid({ exercise, planExercise, sets, lastWeight, onSave }) {
   return (
     <div className="hidden gap-2 md:grid md:grid-cols-2 lg:grid-cols-4">
       {sets.map((set, index) => (
@@ -183,8 +189,10 @@ function DesktopSetCardGrid({ exercise, planExercise, sets, onSave }) {
           key={index}
           exercise={exercise}
           planExercise={planExercise}
+          sets={sets}
           set={set}
           setIndex={index}
+          lastWeight={lastWeight}
           onSave={onSave}
         />
       ))}
@@ -192,19 +200,20 @@ function DesktopSetCardGrid({ exercise, planExercise, sets, onSave }) {
   );
 }
 
-function DesktopSetCard({ exercise, planExercise, set, setIndex, onSave }) {
+function DesktopSetCard({ exercise, planExercise, sets, set, setIndex, lastWeight, onSave }) {
   const profile = getSetEntryProfile(exercise);
   const labels = getSetEntryLabels(profile);
-  const [values, setValues] = useState(() =>
-    readSetEntryValues(set ?? {}, getSetEntryDefaults(exercise, planExercise, profile), profile),
-  );
+  // What was typed here and not saved yet; saving another set never touches it.
+  const [typedValues, setTypedValues] = useState(null);
+  const values =
+    typedValues ??
+    readSetEntryValues(set, getSetSlotDefaults({ exercise, planExercise, sets, index: setIndex, profile }), profile);
   const [errors, setErrors] = useState([]);
   const [saveMessage, setSaveMessage] = useState("");
   const justSavedRef = useRef(false);
 
   useEffect(() => {
-    const nextProfile = getSetEntryProfile(exercise);
-    setValues(readSetEntryValues(set ?? {}, getSetEntryDefaults(exercise, planExercise, nextProfile), nextProfile));
+    setTypedValues(null);
     setErrors([]);
     // The save itself updates `set`; keep the confirmation visible in that case.
     if (justSavedRef.current) {
@@ -212,10 +221,10 @@ function DesktopSetCard({ exercise, planExercise, set, setIndex, onSave }) {
     } else {
       setSaveMessage("");
     }
-  }, [exercise, planExercise, set]);
+  }, [set]);
 
   function updateValue(field, value) {
-    setValues((currentValues) => ({ ...currentValues, [field]: value }));
+    setTypedValues({ ...values, [field]: value });
     setErrors([]);
     setSaveMessage("");
   }
@@ -302,14 +311,12 @@ function DesktopSetCard({ exercise, planExercise, set, setIndex, onSave }) {
           enterKeyHint="done"
           onStep={(delta) => updateValue("rpe", adjustInputValue(values.rpe, delta, { min: 1, max: 10 }))}
           stepAmount={0.5}
-          type="number"
+          type="text"
           inputMode="decimal"
-          min="1"
-          max="10"
-          step="0.5"
           placeholder="8"
         />
       </div>
+      <WeightJumpNotice weight={values.weight} lastWeight={lastWeight} />
       {labels.notes.length > 0 && (
         <p className="mt-2 text-xs font-medium leading-4 text-text-2">
           {labels.notes.join(" ")}

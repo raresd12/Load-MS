@@ -6,11 +6,12 @@ import SectionShell from "../components/ui/SectionShell.jsx";
 import CompletedWorkoutTable from "../components/workout/CompletedWorkoutTable.jsx";
 import ExerciseOverrideControls from "../components/workout/ExerciseOverrideControls.jsx";
 import PostWorkoutCoachRecap from "../components/workout/PostWorkoutCoachRecap.jsx";
-import RestTimerBar from "../components/workout/RestTimerBar.jsx";
+import RetainedExercises from "../components/workout/RetainedExercises.jsx";
 import TodayReadinessSummary from "../components/workout/TodayReadinessSummary.jsx";
 import { workoutProgram } from "../config/workoutProgram.js";
-import { resolveRestSeconds } from "../lib/rest.js";
-import { getPlanExercise, numberValue } from "../lib/sessionNormalize.js";
+import { numberValue } from "../lib/sessionNormalize.js";
+
+const SESSION_RPE_FIELD_ID = "session-rpe";
 
 function WorkoutLogSummary({
   day,
@@ -76,7 +77,9 @@ export default function WorkoutLogPage({
   draft,
   todayReadinessEntry,
   todayReadinessSummary,
-  validationErrors,
+  validationProblems,
+  retainedExercises = [],
+  lastWeights = {},
   saveError,
   scrollTarget,
   recap,
@@ -95,43 +98,19 @@ export default function WorkoutLogPage({
 }) {
   const exerciseRefs = useRef({});
   const [highlightedExerciseId, setHighlightedExerciseId] = useState(null);
-  const [restTimer, setRestTimer] = useState(null);
 
-  function handleSaveSet(exerciseId, setIndex, values) {
-    onSaveSet(exerciseId, setIndex, values);
+  // A refused save names what is missing; tapping a line goes there.
+  function showProblem(problem) {
+    const exercise = day.exercises?.find((candidate) => candidate.id === problem.exerciseId);
 
-    const exercise = day.exercises.find((dayExercise) => dayExercise.id === exerciseId);
-    const planExercise = getPlanExercise(plan, exerciseId);
-    // Decision 19.4-3: a [min, max] rest range starts the timer at max (F6).
-    const rest = resolveRestSeconds(planExercise?.restSeconds ?? exercise?.restSeconds);
-
-    if (rest.seconds > 0) {
-      const startedAt = Date.now();
-      setRestTimer({
-        key: startedAt,
-        startedAt,
-        exerciseName: exercise?.name ?? "Rest",
-        restSeconds: rest.seconds,
-        restMin: rest.min,
-        isRange: rest.isRange,
-        endsAt: startedAt + rest.seconds * 1000,
-      });
+    if (!exercise) {
+      document.getElementById(SESSION_RPE_FIELD_ID)?.focus();
+      return;
     }
-  }
 
-  function useMinimumRest() {
-    setRestTimer((currentTimer) => {
-      if (!currentTimer?.isRange || !(currentTimer.restMin > 0)) {
-        return currentTimer;
-      }
-
-      return {
-        ...currentTimer,
-        isRange: false,
-        restSeconds: currentTimer.restMin,
-        endsAt: currentTimer.startedAt + currentTimer.restMin * 1000,
-      };
-    });
+    const programExerciseId = exercise.programExerciseId ?? exercise.id;
+    exerciseRefs.current[programExerciseId]?.scrollIntoView({ behavior: "auto", block: "center" });
+    setHighlightedExerciseId(programExerciseId);
   }
 
   useEffect(() => {
@@ -194,8 +173,6 @@ export default function WorkoutLogPage({
         </div>
       )}
 
-      <ValidationSummary errors={validationErrors} />
-
       {day.type === "recovery" ? (
         <RecoveryDay
           day={day}
@@ -211,7 +188,8 @@ export default function WorkoutLogPage({
             draft={draft}
             exerciseRefs={exerciseRefs}
             highlightedExerciseId={highlightedExerciseId}
-            onSaveSet={handleSaveSet}
+            lastWeights={lastWeights}
+            onSaveSet={onSaveSet}
             onTogglePainFlag={onTogglePainFlag}
             renderExerciseExtras={(exercise, planExercise) => (
               <ExerciseOverrideControls
@@ -226,17 +204,9 @@ export default function WorkoutLogPage({
         </>
       )}
 
-      <RestTimerBar
-        timer={restTimer}
-        onDismiss={() => setRestTimer(null)}
-        onUseMin={useMinimumRest}
-        onExtend={() =>
-          setRestTimer((currentTimer) =>
-            currentTimer
-              ? { ...currentTimer, endsAt: currentTimer.endsAt + 30000 }
-              : currentTimer,
-          )
-        }
+      <RetainedExercises
+        title="No longer in your program - saved with this workout"
+        exercises={retainedExercises}
       />
 
       <SessionFeedback draft={draft} onUpdateSessionField={onUpdateSessionField} />
@@ -247,6 +217,8 @@ export default function WorkoutLogPage({
         onGoToWorkouts={onGoToWorkouts}
         onGoToHistory={onGoToHistory}
       />
+
+      <ValidationSummary problems={validationProblems} onShowProblem={showProblem} />
 
       <WorkoutSaveErrorNotice saveError={saveError} />
 
@@ -285,22 +257,53 @@ function WorkoutSaveErrorNotice({ saveError }) {
   );
 }
 
-function ValidationSummary({ errors }) {
-  if (!errors.length) {
+/**
+ * Why the workout was not saved, right above the button that was tapped
+ * (finding #0). It takes the focus, so a screen reader reads it and the fixed
+ * bars never hide it.
+ */
+function ValidationSummary({ problems, onShowProblem }) {
+  const summaryRef = useRef(null);
+  // Coming back to the page with an old refusal must not move it.
+  const handledProblemsRef = useRef(problems);
+
+  useEffect(() => {
+    if (handledProblemsRef.current === problems) {
+      return;
+    }
+
+    handledProblemsRef.current = problems;
+
+    if (problems.length) {
+      summaryRef.current?.scrollIntoView({ behavior: "auto", block: "center" });
+      summaryRef.current?.focus({ preventScroll: true });
+    }
+  }, [problems]);
+
+  if (!problems.length) {
     return null;
   }
 
   return (
-    <section className="card border border-bad/40">
-      <p className="font-semibold text-bad">Finish the required log fields before saving.</p>
-      <ul className="mt-2 space-y-1 text-sm font-medium text-text-1">
-        {errors.slice(0, 6).map((error) => (
-          <li key={error}>{error}</li>
+    <section ref={summaryRef} tabIndex={-1} role="alert" className="card border border-bad/40 outline-none">
+      <p className="font-semibold text-bad">Not saved yet. Finish this first:</p>
+      <ul className="mt-2 divide-y divide-line">
+        {problems.slice(0, 6).map((problem) => (
+          <li key={problem.message}>
+            <button
+              type="button"
+              onClick={() => onShowProblem(problem)}
+              className="focus-ring flex min-h-11 w-full items-center justify-between gap-3 text-left text-sm font-medium text-text-1"
+            >
+              {problem.message}
+              <span className="shrink-0 text-xs font-semibold text-accent-soft">Show</span>
+            </button>
+          </li>
         ))}
       </ul>
-      {errors.length > 6 && (
+      {problems.length > 6 && (
         <p className="mt-2 text-sm font-semibold text-bad">
-          {errors.length - 6} more fields need attention.
+          {problems.length - 6} more {problems.length === 7 ? "field needs" : "fields need"} attention.
         </p>
       )}
     </section>
@@ -352,13 +355,11 @@ function SessionFeedback({ draft, onUpdateSessionField }) {
             1-10 score
           </span>
           <input
+            id={SESSION_RPE_FIELD_ID}
             required
-            type="number"
+            type="text"
             inputMode="decimal"
             enterKeyHint="done"
-            min="1"
-            max="10"
-            step="0.5"
             value={draft.sessionRpe}
             onChange={(event) => onUpdateSessionField("sessionRpe", event.target.value)}
             className="field field-lg w-full"

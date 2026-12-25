@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronDown, Pencil, Trash2 } from "lucide-react";
 import Metric from "../components/ui/Metric.jsx";
 import ProgressEmptyState from "../components/ui/ProgressEmptyState.jsx";
+import RetainedExercises from "../components/workout/RetainedExercises.jsx";
 import StepperInput from "../components/workout/StepperInput.jsx";
 import { computeSessionAdherence } from "../lib/adherence.js";
 import {
@@ -21,9 +22,13 @@ import {
   formatVolume,
   getDateTime,
 } from "../lib/sessionAnalytics.js";
-import { buildDraftFromSession } from "../lib/sessionEdit.js";
+import { buildDraftFromSession, getRetainedSessionExercises } from "../lib/sessionEdit.js";
 import { isRecoverySession } from "../lib/sessionLog.js";
 import { adjustInputValue } from "../lib/sessionNormalize.js";
+
+// Each card reads its own session and program day, so a long history is shown
+// in parts (finding #56).
+const SESSIONS_PER_PAGE = 20;
 
 const ADHERENCE_BADGE_CLASSES = {
   complete: "pill-good",
@@ -54,6 +59,8 @@ export default function HistoryPage({
     () => [...(sessions ?? [])].sort((left, right) => getDateTime(right.date) - getDateTime(left.date)),
     [sessions],
   );
+  const [visibleCount, setVisibleCount] = useState(SESSIONS_PER_PAGE);
+  const hiddenCount = Math.max(0, sortedSessions.length - visibleCount);
 
   if (!sortedSessions.length) {
     return (
@@ -90,21 +97,31 @@ export default function HistoryPage({
       </section>
 
       <section className="space-y-3">
-        {sortedSessions.map((session, index) => (
+        {sortedSessions.slice(0, visibleCount).map((session, index) => (
           <HistorySessionCard
             key={session.id ?? `${session.date}-${index}`}
             session={session}
             exerciseLookup={exerciseLookup}
+            exerciseLibrary={exerciseLibrary}
             onDeleteSession={onDeleteSession}
             onUpdateSession={onUpdateSession}
           />
         ))}
+        {hiddenCount > 0 && (
+          <button
+            type="button"
+            onClick={() => setVisibleCount((count) => count + SESSIONS_PER_PAGE)}
+            className="focus-ring btn btn-secondary min-h-12 w-full"
+          >
+            Show older workouts ({hiddenCount})
+          </button>
+        )}
       </section>
     </div>
   );
 }
 
-function HistorySessionCard({ session, exerciseLookup, onDeleteSession, onUpdateSession }) {
+function HistorySessionCard({ session, exerciseLookup, exerciseLibrary, onDeleteSession, onUpdateSession }) {
   const summary = useMemo(
     () => buildHistorySessionSummary(session, exerciseLookup),
     [session, exerciseLookup],
@@ -242,6 +259,7 @@ function HistorySessionCard({ session, exerciseLookup, onDeleteSession, onUpdate
         <HistorySessionEditor
           session={session}
           day={editDay}
+          exerciseLibrary={exerciseLibrary}
           onCancel={() => setIsEditing(false)}
           onSave={(edits) => {
             const result = onUpdateSession(session.id, edits);
@@ -301,9 +319,13 @@ function HistorySessionCard({ session, exerciseLookup, onDeleteSession, onUpdate
  * edited alongside. Saving rebuilds the session with the save-path
  * normalisation (rebuildSessionFromEdits) and regenerates the day's plan.
  */
-function HistorySessionEditor({ session, day, onCancel, onSave }) {
+function HistorySessionEditor({ session, day, exerciseLibrary, onCancel, onSave }) {
   const [form, setForm] = useState(() => buildDraftFromSession(session, day));
   const [errors, setErrors] = useState([]);
+  const retainedExercises = useMemo(
+    () => getRetainedSessionExercises(session, day, { exerciseLibrary }),
+    [session, day, exerciseLibrary],
+  );
 
   function updateSet(exerciseId, setIndex, field, value) {
     setErrors([]);
@@ -354,8 +376,8 @@ function HistorySessionEditor({ session, day, onCancel, onSave }) {
         Edit session
       </p>
       <p className="text-xs font-semibold leading-5 text-text-2">
-        Date, program and day stay as saved. After saving, the next plan for this day is rebuilt
-        from the most recent remaining session.
+        Date, program and day stay as saved. When you change a set, the next plan for this day is
+        worked out again from your latest workout.
       </p>
 
       {day.exercises.map((exercise) => {
@@ -416,7 +438,7 @@ function HistorySessionEditor({ session, day, onCancel, onSave }) {
                         )
                       }
                       stepAmount={1}
-                      type={isBodyweight ? "text" : "number"}
+                      type="text"
                       inputMode={isBodyweight ? "text" : "decimal"}
                       placeholder={isBodyweight ? "BW" : "kg"}
                     />
@@ -433,11 +455,8 @@ function HistorySessionEditor({ session, day, onCancel, onSave }) {
                         )
                       }
                       stepAmount={0.5}
-                      type="number"
+                      type="text"
                       inputMode="decimal"
-                      min="1"
-                      max="10"
-                      step="0.5"
                       placeholder="8"
                     />
                   </div>
@@ -449,6 +468,11 @@ function HistorySessionEditor({ session, day, onCancel, onSave }) {
         );
       })}
 
+      <RetainedExercises
+        title="No longer in your program - kept as logged"
+        exercises={retainedExercises}
+      />
+
       <div className="card-inset">
         <StepperInput
           label="Session RPE"
@@ -458,11 +482,8 @@ function HistorySessionEditor({ session, day, onCancel, onSave }) {
             updateField("sessionRpe", adjustInputValue(form.sessionRpe, delta, { min: 1, max: 10 }))
           }
           stepAmount={0.5}
-          type="number"
+          type="text"
           inputMode="decimal"
-          min="1"
-          max="10"
-          step="0.5"
           placeholder="8"
         />
         <label className="mt-3 block">
