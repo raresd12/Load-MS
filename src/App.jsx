@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   BarChart3,
@@ -10,10 +10,21 @@ import {
   Home,
   MoreHorizontal,
   Settings,
+  Smile,
   TriangleAlert,
 } from "lucide-react";
 import DaySelect from "./components/nav/DaySelect.jsx";
+import Onboarding from "./components/simple/Onboarding.jsx";
+import SimpleCheckIn from "./components/simple/SimpleCheckIn.jsx";
+import SimpleHome from "./components/simple/SimpleHome.jsx";
+import SimplePlans from "./components/simple/SimplePlans.jsx";
+import SimpleWorkouts from "./components/simple/SimpleWorkouts.jsx";
+import { ViewModeContext } from "./components/simple/ViewModeContext.jsx";
 import LazyPageBoundary from "./components/ui/LazyPageBoundary.jsx";
+import BackupReminderCard from "./components/workout/BackupReminderCard.jsx";
+import RestTimerBar from "./components/workout/RestTimerBar.jsx";
+import UnfinishedWorkoutsCard from "./components/workout/UnfinishedWorkoutsCard.jsx";
+import { useScreenAwake } from "./hooks/useScreenAwake.js";
 import DashboardPage from "./pages/DashboardPage.jsx";
 import MorePage from "./pages/MorePage.jsx";
 import ReadinessPage from "./pages/ReadinessPage.jsx";
@@ -38,10 +49,10 @@ import {
   endProgramDeload,
   evaluateDeloadNeed,
 } from "./lib/deload.js";
+import { buildHistoryChange } from "./lib/historyChange.js";
 import { clearExerciseOverrideChecked, setExerciseOverrideChecked } from "./lib/overrides.js";
 import {
   applyProgramDraft,
-  deriveProgramStatePatchFromSessions,
   duplicateProgram,
   getActiveProgram,
   getActiveProgramId,
@@ -50,6 +61,7 @@ import {
   getProgramState,
   getPrograms,
   importProgramShare,
+  installStarterProgramChecked,
   persistWorkoutSave,
   removeExerciseFromNextPlans,
   saveProgramDraft,
@@ -63,10 +75,20 @@ import {
 } from "./lib/programStorage.js";
 import { openStudioSession, updateStudioSessionDraft } from "./lib/programStudio.js";
 import { createLazyPages } from "./lib/lazyPages.js";
-import { generateNextPlan, getPlanForDay, interpretWellness } from "./lib/progression.js";
+import { getLastExercisePerformance, getPlanForDay, interpretWellness } from "./lib/progression.js";
 import { saveReadinessCheckIn } from "./lib/readinessSave.js";
-import { getBeatLastCue, getDateTime } from "./lib/sessionAnalytics.js";
+import { prepareRestSound } from "./lib/restSound.js";
+import {
+  extendRestTimer,
+  readStoredRestTimer,
+  shortenRestTimer,
+  startRestTimer,
+} from "./lib/restTimer.js";
+import { getBeatLastCue } from "./lib/sessionAnalytics.js";
+import { hasSetEntryValue } from "./lib/setEntryView.js";
 import { buildResolvedPlan, rebuildSessionFromEdits } from "./lib/sessionEdit.js";
+import { isFreshDevice, resolveViewMode, shouldShowOnboarding, VIEW_MODES } from "./lib/simpleMode.js";
+import { getStarterProgram } from "./config/starterPrograms.js";
 import {
   createDefaultWellness,
   createDraft,
@@ -75,7 +97,7 @@ import {
   getPlanExercise,
   normalizeManualWeight,
   normalizeWellness,
-  validateDraft,
+  validateDraftDetailed,
 } from "./lib/sessionNormalize.js";
 import {
   SECRET_STORAGE_KEYS,
@@ -94,9 +116,17 @@ import {
   useLocalStorageState,
   writeStorage,
 } from "./lib/storage.js";
-import { draftHasLoggedData, getPlanSlotSignature, resolveWorkoutDraftKey } from "./lib/workoutDraft.js";
+import { requestPersistentStorage } from "./lib/storageHealth.js";
+import { buildTabState, readTabState } from "./lib/tabHistory.js";
+import {
+  buildWorkoutDraftEntry,
+  draftHasLoggedData,
+  getPlanSlotSignature,
+  listUnfinishedWorkouts,
+  resolveWorkoutDraftKey,
+} from "./lib/workoutDraft.js";
 import { buildPostWorkoutCoachRecap } from "./lib/workoutRecap.js";
-import { buildWorkoutSaveBundle } from "./lib/workoutSave.js";
+import { buildWorkoutSaveBundle, getRetainedDraftExercises } from "./lib/workoutSave.js";
 
 /**
  * Decision H4-6: the training path (Dashboard, Readiness, Workouts, Workout
@@ -116,6 +146,7 @@ const lazyPages = createLazyPages({
     program: () => import("./pages/ProgramPage.jsx"),
     library: () => import("./pages/LibraryPage.jsx"),
     progress: () => import("./pages/ProgressPage.jsx"),
+    simpleProgress: () => import("./components/simple/SimpleProgress.jsx"),
     history: () => import("./pages/HistoryPage.jsx"),
     settings: () => import("./pages/SettingsPage.jsx"),
   },
@@ -167,7 +198,31 @@ const moreTabs = [
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
-const secondaryTabIds = new Set(moreTabs.map((tab) => tab.id));
+// Simple view (decision LS-1): the same pages under everyday names; Progress
+// is one tap away and the check-in moves to More and the Home card.
+const simpleTabs = [
+  { id: "dashboard", label: "Home", icon: Home },
+  { id: "workouts", label: "Plan", icon: ClipboardList },
+  { id: "workout-log", label: "Workout", icon: Dumbbell },
+  { id: "progress", label: "Progress", icon: BarChart3 },
+];
+
+const simpleMoreTabs = [
+  { id: "readiness", label: "Check-in", icon: Smile },
+  { id: "program", label: "My plan", icon: ClipboardList },
+  { id: "library", label: "Exercises", icon: BookOpen },
+  { id: "history", label: "Past workouts", icon: History },
+  { id: "settings", label: "Settings", icon: Settings },
+];
+
+const NAVIGATION = {
+  detailed: { desktop: tabs, mobile: mobilePrimaryTabs, more: moreTabs },
+  simple: {
+    desktop: [...simpleTabs, ...simpleMoreTabs],
+    mobile: [...simpleTabs, { id: "more", label: "More", icon: MoreHorizontal }],
+    more: simpleMoreTabs,
+  },
+};
 
 const dayScopedTabs = new Set(["workout-log"]);
 
@@ -279,15 +334,76 @@ export default function App() {
   const [selectedDayId, setSelectedDayId] = useState(
     () => appUiState.selectedDayId ?? activeProgramDays[0]?.id ?? workoutProgram.cycleOrder[0],
   );
+  // Decisions LS-1 / LS-3: decided once per launch, so logging the first
+  // workout never flips the view; the choice itself lives in appUiState.
+  const [isFresh] = useState(() =>
+    isFreshDevice({
+      sessions,
+      readinessByDate,
+      workoutDrafts,
+      programs: allPrograms,
+      activeProgramId,
+      hasAccount: Boolean(readSecret(SECRET_STORAGE_KEYS.syncToken)),
+    }),
+  );
+  const viewMode = resolveViewMode(appUiState, isFresh);
+  const isSimple = viewMode === VIEW_MODES.simple;
+  const navigation = NAVIGATION[viewMode];
+  const secondaryTabIds = new Set(navigation.more.map((tab) => tab.id));
+  const [isChangingPlan, setIsChangingPlan] = useState(false);
+  const viewModeContext = useMemo(
+    () => ({
+      mode: viewMode,
+      setMode: (mode) => setAppUiState((current) => ({ ...current, viewMode: mode })),
+    }),
+    [viewMode, setAppUiState],
+  );
   const [activeTab, setActiveTab] = useState(
     () => (isValidTab(appUiState.activeTab) ? appUiState.activeTab : "dashboard"),
   );
+  // Decision V1-N1: Back returns to the page before, where it was left; a page
+  // opened from the navigation starts at its top.
+  const nextScrollRef = useRef(0);
+
+  useEffect(() => {
+    window.history.scrollRestoration = "manual";
+    window.history.replaceState(buildTabState(activeTab, window.scrollY), "");
+
+    function handleBack(event) {
+      const { tabId, scrollY } = readTabState(event.state, isValidTab, "dashboard");
+      nextScrollRef.current = scrollY;
+      setActiveTab(tabId);
+    }
+
+    window.addEventListener("popstate", handleBack);
+    return () => window.removeEventListener("popstate", handleBack);
+  }, []);
+
+  useLayoutEffect(() => {
+    window.scrollTo(0, nextScrollRef.current);
+    nextScrollRef.current = 0;
+  }, [activeTab]);
+
+  function openTab(tabId) {
+    if (tabId === activeTab) {
+      window.scrollTo(0, 0);
+      return;
+    }
+
+    window.history.replaceState(buildTabState(activeTab, window.scrollY), "");
+    window.history.pushState(buildTabState(tabId), "");
+    setActiveTab(tabId);
+  }
+
   const [lastGeneratedPlan, setLastGeneratedPlan] = useState(null);
   // Phase H2: open Program Studio session { draft, mode, review, isResumed } and
   // the outcome line shown on the Program page after a save / apply.
   const [programStudio, setProgramStudio] = useState(null);
   const [programStudioMessage, setProgramStudioMessage] = useState("");
-  const [validationErrors, setValidationErrors] = useState([]);
+  // [{ code, message, exerciseId, setIndex, field }] of the last refused save.
+  const [validationProblems, setValidationProblems] = useState([]);
+  // The unfinished workout the user opened from the list, whatever its age.
+  const [requestedDraftKey, setRequestedDraftKey] = useState(null);
   const [workoutLogTarget, setWorkoutLogTarget] = useState(null);
   const [postWorkoutRecap, setPostWorkoutRecap] = useState(null);
   const [saveError, setSaveError] = useState(null);
@@ -363,6 +479,7 @@ export default function App() {
   const ProgramPage = lazyPages.getComponent("program");
   const LibraryPage = lazyPages.getComponent("library");
   const ProgressPage = lazyPages.getComponent("progress");
+  const SimpleProgress = lazyPages.getComponent("simpleProgress");
   const HistoryPage = lazyPages.getComponent("history");
   const SettingsPage = lazyPages.getComponent("settings");
 
@@ -453,8 +570,8 @@ export default function App() {
   // same one every Workouts card uses, so both views show the same numbers.
   // programRevision is a dependency because progressions/baselines live in storage.
   const activePlan = useMemo(
-    () => buildResolvedPlan(activeProgram?.id ?? null, selectedDay, basePlan),
-    [activeProgram?.id, selectedDay, basePlan, programRevision],
+    () => buildResolvedPlan(activeProgram?.id ?? null, selectedDay, basePlan, { sessions, now: new Date() }),
+    [activeProgram?.id, selectedDay, basePlan, programRevision, sessions, todayDateKey],
   );
   // The draft key normally carries today's date. When today's draft is empty
   // and an in-progress draft of this day from an earlier date still has logged
@@ -466,8 +583,9 @@ export default function App() {
         programId: activeProgramId,
         dayId: selectedDayId,
         todayDateKey,
+        requestedDraftKey,
       }),
-    [workoutDrafts, activeProgramId, selectedDayId, todayDateKey],
+    [workoutDrafts, activeProgramId, selectedDayId, todayDateKey, requestedDraftKey],
   );
   const draftKey = resolvedDraftKey.key;
   const draftDateKey = resolvedDraftKey.dateKey;
@@ -523,7 +641,7 @@ export default function App() {
 
   useEffect(() => {
     setDraft(createDraftFromStorage(selectedDay, activePlan, sessions, workoutDrafts, draftKey));
-    setValidationErrors([]);
+    setValidationProblems([]);
   }, [selectedDayId, activePlan.generatedAt, activePlanSlotSignature, draftKey, syncDraftRevision]);
 
   // Private sync (Phase H6, decisions H6-11, H6-24, H6-26). The sync code is
@@ -716,7 +834,7 @@ export default function App() {
     setReadinessSaveMessage(result.message);
   }
 
-  function handleSelectDay(dayId) {
+  function handleSelectDay(dayId, unfinishedDraftKey = null) {
     const nextDay =
       activeProgramDays.find((day) => day.id === dayId) ??
       activeProgramDays[0] ??
@@ -727,36 +845,28 @@ export default function App() {
       programId: activeProgramId,
       dayId,
       todayDateKey,
+      requestedDraftKey: unfinishedDraftKey,
     }).key;
 
     setSelectedDayId(dayId);
+    setRequestedDraftKey(unfinishedDraftKey);
     setDraft(createDraftFromStorage(nextDay, nextPlan, sessions, workoutDrafts, nextDraftKey));
-    setValidationErrors([]);
+    setValidationProblems([]);
     setPostWorkoutRecap(null);
   }
 
-  function persistWorkoutDraft(nextDraft, status = "in_progress") {
+  function persistWorkoutDraft(nextDraft) {
     setWorkoutDrafts((currentDrafts) => ({
       ...currentDrafts,
-      [draftKey]: {
-        schemaVersion: 1,
+      [draftKey]: buildWorkoutDraftEntry({
         key: draftKey,
-        status,
         programId: activeProgramId,
         dayId: selectedDayId,
-        date: draftDateKey,
-        updatedAt: new Date().toISOString(),
+        dateKey: draftDateKey,
         draft: nextDraft,
-      },
+        previousEntry: currentDrafts[draftKey],
+      }),
     }));
-  }
-
-  function clearWorkoutDraft() {
-    setWorkoutDrafts((currentDrafts) => {
-      const nextDrafts = { ...currentDrafts };
-      delete nextDrafts[draftKey];
-      return nextDrafts;
-    });
   }
 
   function commitDraft(nextDraft) {
@@ -777,7 +887,55 @@ export default function App() {
           }
         : null,
     );
-    setActiveTab("workout-log");
+    openTab("workout-log");
+  }
+
+  // Workouts with logged sets that were never saved (finding #51). The one the
+  // Workout Log opens by itself for its day is listed too: from the first page
+  // it is the quickest way back.
+  const unfinishedWorkouts = useMemo(() => {
+    const programIds = new Set(Object.values(workoutDrafts).map((entry) => entry?.programId ?? null));
+
+    return listUnfinishedWorkouts({
+      workoutDrafts,
+      programs: allPrograms,
+      programDaysByProgram: Object.fromEntries(
+        [...programIds].filter(Boolean).map((programId) => [programId, getProgramDayViewModels(programId)]),
+      ),
+    });
+  }, [workoutDrafts, allPrograms, programRevision, todayDateKey]);
+
+  function handleOpenUnfinishedWorkout(workout) {
+    if (workout.programId !== activeProgramId) {
+      const result = handleSetActiveProgram(workout.programId);
+
+      if (!result.ok) {
+        return result;
+      }
+
+      // The day belongs to the program that has just become active: its days
+      // are read on the next render, the requested draft picks the workout up.
+      setSelectedDayId(workout.dayId);
+      setRequestedDraftKey(workout.key);
+    } else {
+      handleSelectDay(workout.dayId, workout.key);
+    }
+
+    openTab("workout-log");
+    return { ok: true };
+  }
+
+  function handleDiscardUnfinishedWorkout(draftKeyToDiscard) {
+    const nextDrafts = { ...workoutDrafts };
+    delete nextDrafts[draftKeyToDiscard];
+
+    setWorkoutDrafts(nextDrafts);
+
+    if (draftKeyToDiscard === draftKey) {
+      setRequestedDraftKey(null);
+      setDraft(createDraft(selectedDay, activePlan, sessions));
+      setValidationProblems([]);
+    }
   }
 
   function refreshProgramData() {
@@ -796,10 +954,51 @@ export default function App() {
     const nextDays = getProgramDayViewModels(result.programId);
     setSelectedDayId(nextDays[0]?.id ?? workoutProgram.cycleOrder[0]);
     setLastGeneratedPlan(null);
-    setValidationErrors([]);
+    setRequestedDraftKey(null);
+    setValidationProblems([]);
     refreshProgramData();
 
     return result;
+  }
+
+  /** The answers of the first-run questions, or of "change plan" (decision LS-3). */
+  function handleFinishOnboarding({ programId, viewMode: nextViewMode, level, daysPerWeek }) {
+    if (getStarterProgram(programId)) {
+      const installed = installStarterProgramChecked(programId);
+
+      if (!installed.ok) {
+        return installed;
+      }
+    }
+
+    const result = handleSetActiveProgram(programId);
+
+    if (result.ok) {
+      setAppUiState((current) => ({
+        ...current,
+        viewMode: nextViewMode,
+        onboarding: { completedAt: new Date().toISOString(), level, daysPerWeek },
+      }));
+      setPostWorkoutRecap(null);
+      setIsChangingPlan(false);
+      openTab("dashboard");
+    }
+
+    return result;
+  }
+
+  function handleSkipOnboarding() {
+    setAppUiState((current) => ({
+      ...current,
+      viewMode: VIEW_MODES.simple,
+      onboarding: { completedAt: new Date().toISOString(), skipped: true },
+    }));
+    openTab("settings");
+  }
+
+  function openPlanQuestions() {
+    window.scrollTo(0, 0);
+    setIsChangingPlan(true);
   }
 
   function handleDuplicateProgram(programId) {
@@ -1043,88 +1242,48 @@ export default function App() {
   }
 
   /**
-   * Decision new-E: after a session is edited or deleted, the next plan and
-   * progression for that program + day are regenerated from the most recent
-   * remaining session of the same program + day, or cleared when none is left.
-   * Everything is written through persistWorkoutSave (one batch); React state
-   * is only updated when the write succeeded.
+   * A session was edited (`updatedSession`) or deleted (null). What follows
+   * from it, the next plan, the progressions and the program state, is worked
+   * out by buildHistoryChange (decision new-E); everything is written in one
+   * checked batch and the state here changes only after that succeeded.
    */
-  function applyHistoryChange(remainingSessions, programId, dayId) {
-    const sortedRemaining = [...remainingSessions].sort(
-      (left, right) => getDateTime(right.date) - getDateTime(left.date),
-    );
-    const programDays = programId ? getProgramDayViewModels(programId) : [];
-    const day = programDays.find((candidate) => candidate.id === dayId) ?? null;
-    const latestSession =
-      sortedRemaining.find(
-        (candidate) =>
-          candidate.dayId === dayId && (candidate.programId ?? null) === (programId ?? null),
-      ) ?? null;
-    // Next plans are keyed by day id only (handoff 6.3), so only the active
-    // program's plan entry is touched; progressions are keyed by program.
-    const touchesActivePlan = (programId ?? null) === (activeProgramId ?? null);
-    let nextPlansValue = nextPlans;
-    let regeneratedPlan = null;
+  function applyHistoryChange(session, updatedSession = null) {
+    const change = buildHistoryChange({
+      sessions,
+      sessionId: session.id,
+      updatedSession,
+      nextPlans,
+      activeProgramId,
+      programDays: session.programId ? getProgramDayViewModels(session.programId) : [],
+    });
 
-    if (day && latestSession) {
-      const otherSessions = sortedRemaining.filter((candidate) => candidate.id !== latestSession.id);
-      // H5-47: the stored session's own snapshot says whether it was logged
-      // under a deload or a hold; the state active now does not apply to it.
-      regeneratedPlan = generateNextPlan(day, latestSession, otherSessions, { regenerated: true });
-
-      if (touchesActivePlan) {
-        nextPlansValue = { ...nextPlans, [dayId]: regeneratedPlan };
-      }
-    } else if (touchesActivePlan && nextPlans[dayId]) {
-      nextPlansValue = { ...nextPlans };
-      delete nextPlansValue[dayId];
+    if (!change.ok) {
+      return change;
     }
 
-    // No session left for this program + day: its stored progressions are
-    // cleared in the same batch as the sessions, so a failed write leaves
-    // storage and React state consistent (nothing is committed).
-    const clearsDayProgressions = !regeneratedPlan && Boolean(programId && day);
-    // The program's last/next day and last workout date follow the most
-    // recent remaining session of that program (fix round 2), in the same batch.
-    const programStatePatch =
-      programId && programDays.length
-        ? deriveProgramStatePatchFromSessions(programId, remainingSessions, programDays)
-        : undefined;
-    const result = persistWorkoutSave({
-      sessions: remainingSessions,
-      nextPlans: nextPlansValue === nextPlans ? undefined : nextPlansValue,
-      programId: regeneratedPlan || clearsDayProgressions || programStatePatch ? programId : null,
-      plan: regeneratedPlan ?? undefined,
-      programStatePatch,
-      deleteProgressionsForDayId: clearsDayProgressions ? dayId : null,
-    });
+    const result = persistWorkoutSave(change.persistArgs);
 
     if (!result.ok) {
       return result;
     }
 
-    setSessions(remainingSessions);
+    setSessions(change.sessions);
 
-    if (nextPlansValue !== nextPlans) {
-      setNextPlans(nextPlansValue);
+    if (change.nextPlans !== nextPlans) {
+      setNextPlans(change.nextPlans);
     }
 
     setPostWorkoutRecap(null);
     setLastGeneratedPlan(null);
     refreshProgramData();
 
-    return result;
+    return { ...result, regenerated: change.regenerated };
   }
 
   function handleDeleteSession(sessionId) {
     const session = sessions.find((candidate) => candidate.id === sessionId);
 
-    if (!session) {
-      return { ok: false, error: "Session not found." };
-    }
-
-    const remainingSessions = sessions.filter((candidate) => candidate.id !== sessionId);
-    return applyHistoryChange(remainingSessions, session.programId ?? null, session.dayId ?? null);
+    return session ? applyHistoryChange(session) : { ok: false, error: "Session not found." };
   }
 
   function handleUpdateSession(sessionId, edits) {
@@ -1144,15 +1303,84 @@ export default function App() {
 
     const rebuilt = rebuildSessionFromEdits(session, day, edits);
 
-    if (!rebuilt.ok) {
-      return rebuilt;
+    return rebuilt.ok ? applyHistoryChange(session, rebuilt.session) : rebuilt;
+  }
+
+  const restTimer = readStoredRestTimer(appUiState.restTimer, Date.now());
+  const isRestSoundOn = appUiState.isRestSoundOn !== false;
+  useScreenAwake(Boolean(restTimer));
+
+  const setRestTimer = useCallback(
+    (next) => {
+      setAppUiState((currentState) => {
+        const restTimerValue = typeof next === "function" ? next(currentState.restTimer ?? null) : next;
+
+        return (currentState.restTimer ?? null) === restTimerValue
+          ? currentState
+          : { ...currentState, restTimer: restTimerValue };
+      });
+    },
+    [setAppUiState],
+  );
+  const dismissRestTimer = useCallback(() => setRestTimer(null), [setRestTimer]);
+
+  function handleSaveSet(exerciseId, setIndex, values) {
+    updateSetEntry(exerciseId, setIndex, values);
+
+    // Nothing left to rest for after the last set of the workout (LS-5), and a
+    // corrected set starts no new rest.
+    const isSavedSlot = (dayExercise, index) => dayExercise.id === exerciseId && index === setIndex;
+    const isLastSet = selectedDay.exercises.every((dayExercise) =>
+      (draft.exercises[dayExercise.id]?.sets ?? []).every(
+        (set, index) => isSavedSlot(dayExercise, index) || hasSetEntryValue(set),
+      ),
+    );
+
+    if (isLastSet) {
+      setRestTimer(null);
+      return;
     }
 
-    const remainingSessions = sessions.map((candidate) =>
-      candidate.id === sessionId ? rebuilt.session : candidate,
-    );
-    return applyHistoryChange(remainingSessions, session.programId ?? null, session.dayId ?? null);
+    if (hasSetEntryValue(draft.exercises[exerciseId]?.sets?.[setIndex])) {
+      return;
+    }
+
+    const exercise = selectedDay.exercises.find((dayExercise) => dayExercise.id === exerciseId);
+    const nextTimer = startRestTimer({
+      rest: getPlanExercise(activePlan, exerciseId)?.restSeconds ?? exercise?.restSeconds,
+      exerciseName: exercise?.name,
+      now: Date.now(),
+    });
+
+    if (nextTimer) {
+      prepareRestSound();
+      setRestTimer(nextTimer);
+    }
   }
+
+  // Exercises of the open workout that left the program after they were
+  // logged: shown read-only, saved with the workout (finding #49).
+  const retainedDraftExercises = useMemo(
+    () =>
+      getRetainedDraftExercises({
+        day: selectedDay,
+        draft,
+        programDays: activeProgramDays,
+        sessions,
+        exerciseLibrary,
+      }),
+    [selectedDay, draft, activeProgramDays, sessions, exerciseLibrary],
+  );
+  const lastWeights = useMemo(
+    () =>
+      Object.fromEntries(
+        selectedDay.exercises.map((exercise) => [
+          exercise.id,
+          getLastExercisePerformance({ exercise, sessions })?.workingWeight ?? null,
+        ]),
+      ),
+    [selectedDay, sessions],
+  );
 
   function updateSessionField(field, value) {
     setPostWorkoutRecap(null);
@@ -1246,14 +1474,15 @@ export default function App() {
 
   function saveWorkout(event) {
     event?.preventDefault?.();
-    const errors = validateDraft(selectedDay, draft);
+    const problems = validateDraftDetailed(selectedDay, draft);
 
-    if (errors.length) {
-      setValidationErrors(errors);
+    // A new list each time, so the log moves to the first problem again.
+    setValidationProblems(problems);
+
+    if (problems.length) {
       return;
     }
 
-    setValidationErrors([]);
     setSaveError(null);
     const {
       session,
@@ -1274,8 +1503,8 @@ export default function App() {
       program: activeProgram,
       programDays: activeProgramDays,
       readinessEntry: todayReadinessEntry,
+      readinessByDate,
       todayDateKey,
-      setupCues,
     });
 
     // Review finding F2: one checked batch write. Success UI only after it succeeded;
@@ -1304,28 +1533,35 @@ export default function App() {
         activeProgram,
       }),
     );
-    setDraft(createDraft(selectedDay, generatedPlan, nextSessions));
-    setActiveTab("workout-log");
+    setDraft(createDraft(selectedDay, generatedPlan ?? activePlan, nextSessions));
+    setRequestedDraftKey(null);
+    setRestTimer(null);
+    // Some browsers ask a question here, so it comes after something the user did.
+    requestPersistentStorage();
+  }
+
+  if (isChangingPlan || shouldShowOnboarding(appUiState, isFresh)) {
+    return (
+      <Onboarding
+        onFinish={handleFinishOnboarding}
+        onSkip={isChangingPlan ? null : handleSkipOnboarding}
+        onCancel={isChangingPlan ? () => setIsChangingPlan(false) : null}
+      />
+    );
   }
 
   return (
+    <ViewModeContext.Provider value={viewModeContext}>
     <div className="app-clip-x min-h-screen">
       <header className="safe-top mx-auto flex w-full max-w-6xl flex-col gap-4 px-3 pb-4 [--safe-top-pad:1rem] min-[390px]:px-4 sm:gap-5 sm:px-6 sm:pb-5 sm:[--safe-top-pad:1.25rem] lg:px-8">
-        <div className="flex min-w-0 items-start justify-between gap-3 sm:gap-4">
-          <div>
-            <p className="label-accent mb-0 min-[430px]:text-sm">
-              Athletic Bodybuilding Coach
-            </p>
-            <h1 className="mt-1 text-[22px] font-semibold leading-tight text-text-1 min-[430px]:text-[26px] sm:text-[30px]">
-              Train, log, progress
-            </h1>
-          </div>
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-block bg-accent-tint text-accent-soft sm:h-11 sm:w-11">
-            <Dumbbell aria-hidden="true" size={23} />
-          </div>
-        </div>
+        <h1 className="flex items-center gap-2.5 text-[20px] font-semibold leading-tight text-text-1">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-accent-tint text-accent-soft">
+            <Dumbbell aria-hidden="true" size={20} />
+          </span>
+          Load MS
+        </h1>
 
-        {dayScopedTabs.has(activeTab) && (
+        {dayScopedTabs.has(activeTab) && !(isSimple && postWorkoutRecap) && (
           <DaySelect
             days={activeProgramDays}
             selectedDayId={selectedDayId}
@@ -1334,12 +1570,16 @@ export default function App() {
         )}
       </header>
 
-      <main className="app-clip-x safe-bottom mx-auto w-full max-w-6xl px-3 [--safe-bottom-pad:11rem] min-[390px]:px-4 sm:px-6 sm:[--safe-bottom-pad:9rem] lg:px-8">
+      <main
+        className={`app-clip-x safe-bottom mx-auto w-full max-w-6xl px-3 min-[390px]:px-4 sm:px-6 lg:px-8 ${
+          restTimer ? "[--safe-bottom-pad:13.5rem]" : "[--safe-bottom-pad:11rem] sm:[--safe-bottom-pad:9rem]"
+        }`}
+      >
         <StorageWarningBanner
           warnings={storageWarnings}
           onDismiss={dismissStorageWarning}
           onDiscard={discardCorruptStorage}
-          onOpenSettings={() => setActiveTab("settings")}
+          onOpenSettings={() => openTab("settings")}
         />
 
         {/* Decision HV-3: each tab change re-mounts this wrapper, so the page fades in.
@@ -1348,6 +1588,44 @@ export default function App() {
             full-screen source view inside a page stay pinned to the viewport. */}
         <div key={activeTab} className="page-enter">
         {activeTab === "dashboard" && (
+          <>
+            <UnfinishedWorkoutsCard
+              workouts={unfinishedWorkouts}
+              activeProgramId={activeProgramId}
+              onOpen={handleOpenUnfinishedWorkout}
+              onDiscard={handleDiscardUnfinishedWorkout}
+            />
+            <BackupReminderCard sessions={sessions} />
+          </>
+        )}
+
+        {activeTab === "dashboard" && isSimple && (
+          <SimpleHome
+            selectedDay={selectedDay}
+            activeProgram={activeProgram}
+            activeProgramDays={activeProgramDays}
+            nextRecommendedDay={nextRecommendedDay}
+            nextPlans={nextPlans}
+            sessions={sessions}
+            todayReadinessEntry={todayReadinessEntry}
+            todayReadinessSummary={todayReadinessSummary}
+            deloadModel={deloadModel}
+            onApplyDeload={handleApplyDeload}
+            onDismissDeload={handleDismissDeload}
+            onEndDeload={handleEndDeload}
+            onGoToReadiness={() => openTab("readiness")}
+            onStartWorkout={(dayId) => {
+              handleSelectDay(dayId);
+              openTab("workouts");
+            }}
+            onGoToWorkoutLog={(dayId) => {
+              setPostWorkoutRecap(null);
+              handleOpenWorkoutLog(dayId);
+            }}
+          />
+        )}
+
+        {activeTab === "dashboard" && !isSimple && (
           <DashboardPage
             selectedDay={selectedDay}
             activeProgram={activeProgram}
@@ -1361,16 +1639,28 @@ export default function App() {
             onApplyDeload={handleApplyDeload}
             onDismissDeload={handleDismissDeload}
             onEndDeload={handleEndDeload}
-            onGoToReadiness={() => setActiveTab("readiness")}
+            onGoToReadiness={() => openTab("readiness")}
             onStartWorkout={(dayId) => {
               handleSelectDay(dayId);
-              setActiveTab("workouts");
+              openTab("workouts");
             }}
             onGoToWorkoutLog={(dayId) => handleOpenWorkoutLog(dayId)}
           />
         )}
 
-        {activeTab === "readiness" && (
+        {activeTab === "readiness" && isSimple && (
+          <SimpleCheckIn
+            savedEntry={todayReadinessEntry}
+            wellness={readinessDraft}
+            readiness={readinessDraftSummary}
+            saveMessage={readinessSaveMessage}
+            onSave={saveTodayReadiness}
+            onUpdateWellness={updateWellness}
+            onDone={() => openTab("dashboard")}
+          />
+        )}
+
+        {activeTab === "readiness" && !isSimple && (
           <ReadinessPage
             todayDateKey={todayDateKey}
             savedEntry={todayReadinessEntry}
@@ -1388,7 +1678,30 @@ export default function App() {
           />
         )}
 
-        {activeTab === "workouts" && (
+        {activeTab === "workouts" && isSimple && (
+          <SimpleWorkouts
+            day={selectedDay}
+            days={activeProgramDays}
+            selectedDayId={selectedDayId}
+            activeProgram={activeProgram}
+            nextRecommendedDay={nextRecommendedDay}
+            plan={basePlan}
+            todayDateKey={todayDateKey}
+            setupCues={setupCues}
+            deloadModel={deloadModel}
+            onApplyDeload={handleApplyDeload}
+            onDismissDeload={handleDismissDeload}
+            onEndDeload={handleEndDeload}
+            onSelectDay={handleSelectDay}
+            onOpenWorkoutLog={(dayId) => {
+              setPostWorkoutRecap(null);
+              handleOpenWorkoutLog(dayId);
+            }}
+            onChangePlan={openPlanQuestions}
+          />
+        )}
+
+        {activeTab === "workouts" && !isSimple && (
           <WorkoutsPage
             day={selectedDay}
             days={activeProgramDays}
@@ -1397,6 +1710,7 @@ export default function App() {
             programState={activeProgramState}
             nextRecommendedDay={nextRecommendedDay}
             plan={basePlan}
+            todayDateKey={todayDateKey}
             todayReadinessEntry={todayReadinessEntry}
             todayReadinessSummary={todayReadinessSummary}
             setupCues={setupCues}
@@ -1408,7 +1722,7 @@ export default function App() {
             onSetOverride={handleSetExerciseOverride}
             onClearOverride={handleClearExerciseOverride}
             onSelectDay={handleSelectDay}
-            onGoToReadiness={() => setActiveTab("readiness")}
+            onGoToReadiness={() => openTab("readiness")}
             onOpenWorkoutLog={handleOpenWorkoutLog}
           />
         )}
@@ -1421,26 +1735,48 @@ export default function App() {
             draft={draft}
             todayReadinessEntry={todayReadinessEntry}
             todayReadinessSummary={todayReadinessSummary}
-            validationErrors={validationErrors}
+            validationProblems={validationProblems}
+            retainedExercises={retainedDraftExercises}
+            lastWeights={lastWeights}
             saveError={saveError}
             scrollTarget={workoutLogTarget}
             recap={postWorkoutRecap}
+            recapPlan={lastGeneratedPlan}
             onUpdateRecoveryActivity={updateRecoveryActivity}
             onUpdateSessionField={updateSessionField}
-            onSaveSet={updateSetEntry}
+            onSaveSet={handleSaveSet}
+            onClearSet={updateSetEntry}
             onTogglePainFlag={toggleExercisePainFlag}
             onSetOverride={handleSetExerciseOverride}
             onClearOverride={handleClearExerciseOverride}
-            onGoToReadiness={() => setActiveTab("readiness")}
-            onGoToWorkouts={() => setActiveTab("workouts")}
-            onGoToHistory={() => setActiveTab("history")}
+            onGoToReadiness={() => openTab("readiness")}
+            onGoToWorkouts={() => openTab("workouts")}
+            onGoToHistory={() => openTab("history")}
             onDismissRecap={() => setPostWorkoutRecap(null)}
+            onGoHome={() => openTab("dashboard")}
             onScrollTargetHandled={() => setWorkoutLogTarget(null)}
             onSave={saveWorkout}
           />
         )}
 
-        {activeTab === "progress" && (
+        {activeTab === "progress" && isSimple && (
+          <LazyPageBoundary pageLabel="Progress" onRetry={() => retryLazyPage("simpleProgress")}>
+            <Suspense fallback={<PageLoadingFallback />}>
+              <SimpleProgress
+                sessions={sessions}
+                readinessByDate={readinessByDate}
+                programs={allPrograms}
+                activeProgram={activeProgram}
+                activeProgramDays={activeProgramDays}
+                exerciseLibrary={exerciseLibrary}
+                onGoToHistory={() => openTab("history")}
+                onStart={() => openTab("workout-log")}
+              />
+            </Suspense>
+          </LazyPageBoundary>
+        )}
+
+        {activeTab === "progress" && !isSimple && (
           <LazyPageBoundary pageLabel="Progress" onRetry={() => retryLazyPage("progress")}>
             <Suspense fallback={<PageLoadingFallback />}>
               <ProgressPage
@@ -1456,7 +1792,18 @@ export default function App() {
           </LazyPageBoundary>
         )}
 
-        {activeTab === "program" && (
+        {activeTab === "program" && isSimple && (
+          <SimplePlans
+            programs={programs}
+            activeProgram={activeProgram}
+            activeProgramDays={activeProgramDays}
+            onSetActiveProgram={handleSetActiveProgram}
+            onChangePlan={openPlanQuestions}
+            onUseDetailedView={() => viewModeContext.setMode(VIEW_MODES.detailed)}
+          />
+        )}
+
+        {activeTab === "program" && !isSimple && (
           <LazyPageBoundary pageLabel="Program" onRetry={() => retryLazyPage("program")}>
             <Suspense fallback={<PageLoadingFallback />}>
               <ProgramPage
@@ -1520,10 +1867,21 @@ export default function App() {
         )}
 
         {activeTab === "more" && (
-          <MorePage tabs={moreTabs} onSelectTab={setActiveTab} onPreloadTab={preloadTab} />
+          <MorePage tabs={navigation.more} onSelectTab={openTab} onPreloadTab={preloadTab} />
         )}
         </div>
       </main>
+
+      <RestTimerBar
+        timer={restTimer}
+        isSoundOn={isRestSoundOn}
+        onDismiss={dismissRestTimer}
+        onUseMin={() => setRestTimer(shortenRestTimer)}
+        onExtend={() => setRestTimer(extendRestTimer)}
+        onToggleSound={() =>
+          setAppUiState((currentState) => ({ ...currentState, isRestSoundOn: !isRestSoundOn }))
+        }
+      />
 
       <nav
         aria-label="Main navigation"
@@ -1531,7 +1889,7 @@ export default function App() {
         className="safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-line bg-bg-bar px-2 pt-2 [--safe-bottom-pad:0.5rem] sm:px-3 sm:pt-3 sm:[--safe-bottom-pad:0.75rem]"
       >
         <div className="mx-auto grid max-w-md grid-cols-5 gap-1.5 max-[359px]:gap-1 sm:hidden">
-          {mobilePrimaryTabs.map((tab) => {
+          {navigation.mobile.map((tab) => {
             const Icon = tab.icon;
             const isActive =
               activeTab === tab.id ||
@@ -1542,7 +1900,7 @@ export default function App() {
                 key={tab.id}
                 type="button"
                 aria-current={isActive ? "page" : undefined}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => openTab(tab.id)}
                 onMouseEnter={() => preloadTab(tab.id)}
                 onFocus={() => preloadTab(tab.id)}
                 onTouchStart={() => preloadTab(tab.id)}
@@ -1556,7 +1914,7 @@ export default function App() {
         </div>
 
         <div className="mx-auto hidden max-w-6xl grid-cols-9 gap-2 sm:grid">
-          {tabs.map((tab) => {
+          {navigation.desktop.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
 
@@ -1565,7 +1923,7 @@ export default function App() {
                 key={tab.id}
                 type="button"
                 aria-current={isActive ? "page" : undefined}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => openTab(tab.id)}
                 onMouseEnter={() => preloadTab(tab.id)}
                 onFocus={() => preloadTab(tab.id)}
                 onTouchStart={() => preloadTab(tab.id)}
@@ -1579,5 +1937,6 @@ export default function App() {
         </div>
       </nav>
     </div>
+    </ViewModeContext.Provider>
   );
 }

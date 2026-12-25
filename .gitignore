@@ -5,3 +5,4 @@ dist/
 *.log
 .vite-server*.log
 .data/
+.e2e/

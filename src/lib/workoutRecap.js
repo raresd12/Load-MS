@@ -24,7 +24,7 @@ import {
   resolveSetMeasurementProfile,
 } from "./sessionAnalytics.js";
 import { normalizeWeight } from "./sessionLog.js";
-import { getExerciseLog, numberValue } from "./sessionNormalize.js";
+import { getExerciseLog, isSessionReadinessMissing, numberValue } from "./sessionNormalize.js";
 
 /**
  * buildPostWorkoutCoachRecap(session, previousSessions, day, generatedPlan, options)
@@ -419,7 +419,7 @@ export function getPostWorkoutCompletedSets(session, day) {
 
         return {
           exerciseKey: set.programExerciseId ?? set.exerciseId ?? exercise?.id,
-          exerciseName: exercise?.name ?? "Exercise",
+          exerciseName: exercise?.name ?? session.exercises?.[set.programExerciseId]?.name ?? "Exercise",
           setNumber: set.setNumber,
           ...buildRecapSetFields(set, exercise, Boolean(set.completed)),
           targetRepsMin: exercise?.repsMin ?? null,
@@ -503,8 +503,10 @@ export function getPreviousComparableSession(session, previousSessions) {
     const sameProgram = session.programId
       ? previousSession.programId === session.programId
       : true;
+    // A workout finished late can have newer sessions next to it.
+    const isNewer = Date.parse(previousSession.date ?? "") > Date.parse(session.date ?? "");
 
-    return sameDay && sameProgram;
+    return sameDay && sameProgram && !isNewer;
   }) ?? null;
 }
 
@@ -589,7 +591,9 @@ export function buildPostWorkoutWatchText(session, completedSets, day) {
     return "Recovery work saved. Let readiness pick the next training day.";
   }
 
-  return "Nothing to worry about here - effort and readiness both look in range.";
+  return isSessionReadinessMissing(session)
+    ? "Nothing to worry about here - effort looks in range."
+    : "Nothing to worry about here - effort and readiness both look in range.";
 }
 
 export function buildPostWorkoutNextText(generatedPlan) {

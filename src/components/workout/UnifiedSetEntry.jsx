@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import StepperInput from "./StepperInput.jsx";
 import { getActionScrollDelta } from "../../lib/scrollClearance.js";
-import { adjustInputValue } from "../../lib/sessionNormalize.js";
+import { adjustInputValue, getWeightJumpNotice } from "../../lib/sessionNormalize.js";
 import {
-  getSetEntryDefaults,
+  DOUBLE_TAP_MS,
+  getNextSetIndex,
   getSetEntryLabels,
   getSetEntryProfile,
+  getSetSlotDefaults,
   hasSetEntryValue,
   readSetEntryValues,
   toDraftSetPatch,
@@ -41,6 +43,17 @@ function scrollIntoClearBand({ fieldTop, fieldBottom, actionBottom }) {
   }
 }
 
+/** A question about a probable typing slip. It never blocks saving (V1-A15). */
+export function WeightJumpNotice({ weight, lastWeight }) {
+  const notice = getWeightJumpNotice({ weight, lastWeight });
+
+  return notice ? (
+    <p role="status" className="mt-3 rounded-block bg-warn-tint px-3 py-2 text-sm font-medium text-warn">
+      {notice}
+    </p>
+  ) : null;
+}
+
 // Decision H5-13: the Save Set form edits ONE count in the exercise's
 // measurement (reps / seconds / meters) plus kg and RPE; the helpers in
 // src/lib/setEntryView.js decide labels, steps and the draft patch.
@@ -48,46 +61,70 @@ export default function UnifiedSetEntry({
   exercise,
   planExercise,
   sets,
+  lastWeight = null,
   onSave,
 }) {
   const profile = getSetEntryProfile(exercise);
   const labels = getSetEntryLabels(profile);
-  const [selectedSetIndex, setSelectedSetIndex] = useState(0);
+  // null follows the workout: the next set to log. Choosing a set in the list
+  // goes back to it until it is saved.
+  const [chosenSetIndex, setChosenSetIndex] = useState(null);
+  const selectedSetIndex = chosenSetIndex ?? getNextSetIndex(sets);
   const [isSelectorOpen, setIsSelectorOpen] = useState(false);
-  const [values, setValues] = useState(() =>
-    readSetEntryValues(sets[0] ?? {}, getSetEntryDefaults(exercise, planExercise, profile), profile),
-  );
+  // What was typed for the selected set and not saved yet.
+  const [typedValues, setTypedValues] = useState(null);
+  const values =
+    typedValues ??
+    readSetEntryValues(
+      sets[selectedSetIndex],
+      getSetSlotDefaults({ exercise, planExercise, sets, index: selectedSetIndex, profile }),
+      profile,
+    );
   const [errors, setErrors] = useState([]);
   const [saveMessage, setSaveMessage] = useState("");
   const [saveCount, setSaveCount] = useState(0);
+  const [isSettling, setIsSettling] = useState(false);
   const justSavedRef = useRef(false);
   const saveButtonRef = useRef(null);
   const saveMessageRef = useRef(null);
 
-  useEffect(() => {
-    setValues(
-      readSetEntryValues(
-        sets[selectedSetIndex] ?? {},
-        getSetEntryDefaults(exercise, planExercise, getSetEntryProfile(exercise)),
-        getSetEntryProfile(exercise),
-      ),
-    );
+  function showSet(setIndex, message = "") {
+    setChosenSetIndex(setIndex);
+    setTypedValues(null);
     setErrors([]);
-    // The save itself updates `sets`; keep the confirmation visible in that case.
+    setSaveMessage(message);
+  }
+
+  // Other sets than the ones just saved here: another day, or the workout was
+  // saved. The form starts over.
+  useEffect(() => {
     if (justSavedRef.current) {
       justSavedRef.current = false;
     } else {
-      setSaveMessage("");
+      showSet(null);
     }
-  }, [exercise, planExercise, selectedSetIndex, sets]);
+  }, [sets]);
 
   function updateValue(field, value) {
-    setValues((currentValues) => ({ ...currentValues, [field]: value }));
+    setTypedValues({ ...values, [field]: value });
     setErrors([]);
     setSaveMessage("");
   }
 
+  useEffect(() => {
+    if (!isSettling) {
+      return undefined;
+    }
+
+    const timer = window.setTimeout(() => setIsSettling(false), DOUBLE_TAP_MS);
+    return () => window.clearTimeout(timer);
+  }, [isSettling]);
+
   function saveSelectedSet() {
+    if (isSettling) {
+      return;
+    }
+
     const nextErrors = validateSetEntryValues(values, exercise, profile);
 
     if (nextErrors.length) {
@@ -96,10 +133,17 @@ export default function UnifiedSetEntry({
       return;
     }
 
+    const patch = toDraftSetPatch(values, profile);
+    const nextSets = sets.map((set, index) => (index === selectedSetIndex ? patch : set));
+    const nextIndex = getNextSetIndex(nextSets);
+
     justSavedRef.current = true;
-    onSave(selectedSetIndex, toDraftSetPatch(values, profile));
-    setErrors([]);
-    setSaveMessage(`Set ${selectedSetIndex + 1} saved.`);
+    onSave(selectedSetIndex, patch);
+    showSet(
+      null,
+      `Set ${selectedSetIndex + 1} saved. ${hasSetEntryValue(nextSets[nextIndex]) ? "All sets are done." : `Next: set ${nextIndex + 1}.`}`,
+    );
+    setIsSettling(true);
     setSaveCount((count) => count + 1);
   }
 
@@ -196,7 +240,7 @@ export default function UnifiedSetEntry({
                     key={index}
                     type="button"
                     onClick={() => {
-                      setSelectedSetIndex(index);
+                      showSet(index);
                       setIsSelectorOpen(false);
                     }}
                     className={`focus-ring flex min-h-11 w-full items-center justify-between rounded-control px-3 text-left text-sm font-medium ${
@@ -271,14 +315,12 @@ export default function UnifiedSetEntry({
           enterKeyHint="done"
           onStep={(delta) => updateValue("rpe", adjustInputValue(values.rpe, delta, { min: 1, max: 10 }))}
           stepAmount={0.5}
-          type="number"
+          type="text"
           inputMode="decimal"
-          min="1"
-          max="10"
-          step="0.5"
           placeholder="8"
         />
       </div>
+      <WeightJumpNotice weight={values.weight} lastWeight={lastWeight} />
       {errors.length > 0 && (
         <div className="mt-3 rounded-block bg-bad-tint px-3 py-2 text-sm font-medium text-bad">
           {errors.map((error) => (
@@ -290,6 +332,7 @@ export default function UnifiedSetEntry({
         ref={saveButtonRef}
         type="button"
         onClick={saveSelectedSet}
+        aria-disabled={isSettling}
         className="focus-ring btn btn-primary mt-3 min-h-[52px] w-full text-base short:mt-2 short:min-h-11"
       >
         Save Set

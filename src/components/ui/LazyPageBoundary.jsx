@@ -46,9 +46,8 @@ export default class LazyPageBoundary extends Component {
           Could not load the {pageLabel} page
         </p>
         <p className="mt-1 text-sm leading-6 text-text-2">
-          The app may be offline or a newer version was installed. Your training data is safe
-          and the rest of the app keeps working. Try again, or reload the app if it keeps
-          failing.
+          You may be offline, or a newer version was installed. The rest of the app keeps
+          working. Try again, or reload the app if it keeps failing.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           <button

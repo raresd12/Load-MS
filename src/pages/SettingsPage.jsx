@@ -1,9 +1,12 @@
 import { useRef, useState } from "react";
 import { ChevronDown, Download, Trash2, Upload } from "lucide-react";
 import AccountSyncCard from "../components/account/AccountSyncCard.jsx";
-import { getLocalDateKey } from "../lib/date.js";
+import AppInfoCard from "../components/settings/AppInfoCard.jsx";
+import StorageSpaceNotice from "../components/settings/StorageSpaceNotice.jsx";
+import ViewModeCard from "../components/simple/ViewModeCard.jsx";
+import { useViewMode } from "../components/simple/ViewModeContext.jsx";
+import { downloadBackupFile } from "../lib/backupFile.js";
 import {
-  createLocalBackup,
   getTrackedStorageKeys,
   readSecret,
   resetLocalAppData,
@@ -12,8 +15,10 @@ import {
   clearSecret,
   validateLocalBackup,
 } from "../lib/storage.js";
+import { recordBackupSaved } from "../lib/storageHealth.js";
 
 export default function SettingsPage() {
+  const { isSimple } = useViewMode();
   const fileInputRef = useRef(null);
   const [exportMessage, setExportMessage] = useState("");
   const [exportError, setExportError] = useState("");
@@ -33,27 +38,15 @@ export default function SettingsPage() {
     setExportMessage("");
     setExportError("");
 
-    try {
-      const backup = createLocalBackup();
-      const fileName = `rpe-tracker-backup-${getLocalDateKey()}.json`;
-      const blob = new Blob([JSON.stringify(backup, null, 2)], {
-        type: "application/json",
-      });
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement("a");
+    const result = downloadBackupFile();
 
-      link.href = url;
-      link.download = fileName;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
-      setExportMessage(`Exported ${Object.keys(backup.data).length} data groups.`);
-      return true;
-    } catch {
-      setExportError("Could not export local data. Try again after refreshing the app.");
-      return false;
+    if (result.ok) {
+      setExportMessage(`Exported ${result.groupCount} data groups.`);
+    } else {
+      setExportError(result.error);
     }
+
+    return result.ok;
   }
 
   async function handleImportFile(event) {
@@ -100,6 +93,8 @@ export default function SettingsPage() {
       return;
     }
 
+    // The file it came from is a saved copy of exactly this data.
+    recordBackupSaved();
     setImportMessage("Backup imported. Reloading app data...");
     setPendingImport(null);
     window.setTimeout(() => window.location.reload(), 700);
@@ -141,6 +136,9 @@ export default function SettingsPage() {
           </div>
         )}
       </section>
+
+      <StorageSpaceNotice onExportData={handleExportData} />
+      <ViewModeCard />
 
       <AccountSyncCard onExportData={handleExportData} onSignedInChange={setAccountSignedIn} />
 
@@ -206,7 +204,7 @@ export default function SettingsPage() {
           <div className="mt-4 rounded-block bg-warn-tint p-3">
             <p className="text-sm font-semibold text-warn">Confirm import</p>
             <p className="mt-1 text-sm font-semibold leading-6 text-warn">
-              Import `{pendingImport.fileName}` and replace local RPE Tracker data on this device?
+              Import `{pendingImport.fileName}` and replace what is saved on this device?
             </p>
             <p className="mt-2 text-xs font-semibold text-warn">
               Recognized data groups: {pendingImport.validation.recognizedKeys.length}
@@ -301,6 +299,9 @@ export default function SettingsPage() {
         )}
       </section>
 
+      <AppInfoCard />
+
+      {!isSimple && (
       <details className="card py-2">
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-text-1">
           Local data groups included in backups
@@ -317,6 +318,7 @@ export default function SettingsPage() {
           ))}
         </div>
       </details>
+      )}
     </div>
   );
 }

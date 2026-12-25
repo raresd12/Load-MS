@@ -121,12 +121,13 @@ const day = {
   assert.equal(rec.confidence, null);
   assert.equal(rec.conservative, false);
   assert.deepEqual(Object.keys(rec).sort(), [
-    "confidence", "conservative", "decision", "deload", "exerciseProfile", "fieldSources", "historySampleSize",
+    "comeback", "confidence", "conservative", "decision", "deload", "exerciseProfile", "fieldSources", "historySampleSize",
     "historyTrend", "override", "progressionMode", "recommendationNote", "recommendedWeight", "repFocus", "repsLabel",
     "repsMax", "repsMin", "restSeconds", "sets", "source", "sourceDetail", "sourceLabel", "targetRPE", "warnings",
   ]);
   assert.equal(rec.override, null, "no active override (H5 fix round 1: exposed for the manual form)");
   assert.equal(rec.deload, null, "no deload");
+  assert.equal(rec.comeback, null, "never performed: no break to come back from");
 
   assert.equal(formatPrescriptionStrip(rec, bench), "3x 6-8 | 60 kg | RPE 8 | Rest 2 min 30 sec - 3 min", "ranged rest strip");
 

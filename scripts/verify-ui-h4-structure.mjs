@@ -231,7 +231,7 @@ assert.ok(/max-\[359px\]:px-0/.test(nav) && /max-\[359px\]:tracking-tight/.test(
 assert.ok(/grid-cols-5 gap-1\.5 max-\[359px\]:gap-1 /.test(nav), "mobile nav gap tightens below 360 px");
 
 const workoutLog = read("src/pages/WorkoutLogPage.jsx");
-assert.ok(/inputMode="decimal"\s+enterKeyHint="done"\s+min="1"\s+max="10"/.test(workoutLog), "session RPE uses the decimal keyboard");
+assert.ok(/type="text"\s+inputMode="decimal"\s+enterKeyHint="done"/.test(workoutLog), "session RPE uses the decimal keyboard and keeps a decimal comma");
 
 // Contrast floor (decision HV-5, replaces the zinc floor of H4-7 / H4 fix
 // round 3): colour comes from the @theme tokens of styles.css and text-3

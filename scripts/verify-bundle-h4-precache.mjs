@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { exerciseLibraryContentBatches } from "../src/data/exerciseLibraryContent.js";
 import { collectBundleReport, projectRoot, readPrecachedUrls, runViteBuild } from "./report-bundle.mjs";
 
 // Phase H4 / Track B, decision H4-5: the production build is split into
@@ -52,7 +53,7 @@ try {
   // are static data in their own chunk, so no logic chunk carries them.
   const appData = jsAssets.find((name) => name.startsWith("app-data-"));
   assert.ok(appData, "app-data chunk emitted");
-  const libraryMarker = "Control down, drive up hard.";
+  const libraryMarker = Object.assign({}, ...exerciseLibraryContentBatches)["bench-press"].safety_notes[0];
   assert.ok(readAsset(appData).includes(libraryMarker), "app-data holds the built-in Library content");
   for (const name of jsAssets.filter((asset) => asset !== appData)) {
     assert.ok(!readAsset(name).includes(libraryMarker), `${name} does not carry the built-in Library content`);

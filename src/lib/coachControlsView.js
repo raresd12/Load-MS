@@ -22,6 +22,7 @@ import { buildExerciseProfile, PROFILE_PRIORITIES, PROGRESSION_MODES, isDeloadAc
 import { collectProgramExerciseProfileErrors, PROFILE_OVERRIDE_RANGES } from "./programStorage.js";
 import { formatRecordLabel } from "./sessionAnalytics.js";
 import { getDraftSetCount, isBlank } from "./sessionNormalize.js";
+import { parseDecimal } from "./weightFormat.js";
 
 // H5-2 decisions the H4 label map does not know; everything else falls
 // through to prescriptionView.getCoachDecisionLabel.
@@ -36,15 +37,6 @@ export function getCoachDecisionLabelWithMeasurement(decision) {
 
 function text(value) {
   return isBlank(value) ? "" : String(value);
-}
-
-function toNumber(value) {
-  if (isBlank(value)) {
-    return null;
-  }
-
-  const parsed = Number(String(value).trim());
-  return Number.isFinite(parsed) ? parsed : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -189,7 +181,7 @@ export function parseHoldUntilDate(value, today = null) {
 }
 
 function parseSessions(value) {
-  const parsed = toNumber(value);
+  const parsed = parseDecimal(value);
   return Number.isInteger(parsed) ? parsed : null;
 }
 
@@ -248,7 +240,7 @@ export function buildManualOverrideRecord({ programId, programExerciseId, form, 
         errors.push("This exercise takes a kg load; BW is not accepted here.");
       }
     } else {
-      const weight = toNumber(weightText);
+      const weight = parseDecimal(weightText);
 
       if (weight === null || weight < 0) {
         errors.push("Weight must be blank, BW, or a kg number.");
@@ -261,7 +253,7 @@ export function buildManualOverrideRecord({ programId, programExerciseId, form, 
   const setsText = text(form?.sets).trim();
 
   if (setsText) {
-    const sets = toNumber(setsText);
+    const sets = parseDecimal(setsText);
 
     if (!Number.isInteger(sets) || sets < 1) {
       errors.push("Sets must be a whole number of 1 or more.");
@@ -274,8 +266,8 @@ export function buildManualOverrideRecord({ programId, programExerciseId, form, 
   const maxText = text(form?.repsMax).trim();
 
   if (minText || maxText) {
-    const min = minText ? toNumber(minText) : null;
-    const max = maxText ? toNumber(maxText) : null;
+    const min = minText ? parseDecimal(minText) : null;
+    const max = maxText ? parseDecimal(maxText) : null;
     const noun = rules.countNoun;
 
     if (!minText || !maxText) {
@@ -294,7 +286,7 @@ export function buildManualOverrideRecord({ programId, programExerciseId, form, 
   const rpeText = text(form?.rpe).trim();
 
   if (rpeText) {
-    const rpe = toNumber(rpeText);
+    const rpe = parseDecimal(rpeText);
 
     if (rpe === null || rpe < 1 || rpe > 10 || !Number.isInteger(rpe * 2)) {
       errors.push("RPE must be 1-10 in .5 steps.");
@@ -463,7 +455,7 @@ function parseRangeNumber(value, field, errors) {
     return undefined;
   }
 
-  const parsed = toNumber(clean);
+  const parsed = parseDecimal(clean);
   const range = PROFILE_OVERRIDE_RANGES[field];
 
   if (parsed === null || (range && (parsed < range.min || parsed > range.max))) {
@@ -583,7 +575,7 @@ export function buildProgramProfilePatch(form) {
   let cycleWeeks = null;
 
   if (cycleText) {
-    const parsed = toNumber(cycleText);
+    const parsed = parseDecimal(cycleText);
 
     if (!Number.isInteger(parsed) || parsed < 1 || parsed > 52) {
       errors.push("Cycle length must be a whole number of weeks from 1 to 52, or empty.");

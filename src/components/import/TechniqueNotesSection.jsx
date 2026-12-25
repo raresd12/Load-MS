@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Pencil, Sparkles } from "lucide-react";
+import { isAiOffered } from "../../lib/aiFeature.js";
 import { getGeminiApiKey, getLibraryCatalog } from "../../lib/aiProgram.js";
 import { TECHNIQUE_LIST_FIELDS } from "../../lib/aiTechnique.js";
 import {
@@ -23,7 +24,7 @@ const notesFieldClassName =
  * Notes are shown read-only; "Edit notes" opens the fields of
  * EXERCISE_LIBRARY_SPEC.md (one bullet per line) for manual correction;
  * "Draft technique notes with AI" asks for a draft that is applied only
- * after Accept.
+ * after Accept; it is shown only where the AI features are (aiFeature.js).
  *
  * props: { exercise, onChangeEntry(entry), onAcceptDraft(techniqueDraft, { replace }) -> { ok, error } }
  */
@@ -33,6 +34,7 @@ export default function TechniqueNotesSection({ exercise, onChangeEntry, onAccep
   const [isEditing, setIsEditing] = useState(false);
   const [form, setForm] = useState(() => createTechniqueForm(entry));
   const [acceptErrors, setAcceptErrors] = useState({});
+  const [showAi] = useState(() => isAiOffered());
   const hasKey = Boolean(getGeminiApiKey());
   const hasNotes = hasTechniqueNotes(entry);
 
@@ -139,34 +141,38 @@ export default function TechniqueNotesSection({ exercise, onChangeEntry, onAccep
           <Pencil aria-hidden="true" size={15} />
           {isEditing ? "Done editing notes" : "Edit notes"}
         </button>
-        <button
-          type="button"
-          disabled={technique.busy || !hasKey || !exercise.name}
-          onClick={() =>
-            technique.request(
-              [
-                {
-                  id: entry.id,
-                  name: exercise.name || entry.name,
-                  equipment: entry.equipment,
-                  category: entry.category,
-                  mainMuscles: entry.mainMuscles,
-                },
-              ],
-              detectLibraryLanguage(getLibraryCatalog()),
-            )
-          }
-          className={`${notesButtonClassName} border-line-accent text-accent-soft hover:bg-accent-tint`}
-        >
-          <Sparkles aria-hidden="true" size={15} />
-          Draft technique notes with AI
-        </button>
+        {showAi && (
+          <button
+            type="button"
+            disabled={technique.busy || !hasKey || !exercise.name}
+            onClick={() =>
+              technique.request(
+                [
+                  {
+                    id: entry.id,
+                    name: exercise.name || entry.name,
+                    equipment: entry.equipment,
+                    category: entry.category,
+                    mainMuscles: entry.mainMuscles,
+                  },
+                ],
+                detectLibraryLanguage(getLibraryCatalog()),
+              )
+            }
+            className={`${notesButtonClassName} border-line-accent text-accent-soft hover:bg-accent-tint`}
+          >
+            <Sparkles aria-hidden="true" size={15} />
+            Draft technique notes with AI
+          </button>
+        )}
       </div>
-      <p className="mt-2 text-xs font-semibold leading-5 text-text-2">
-        {hasKey
-          ? "The exercise name, equipment and muscles are sent to Google when you ask for a draft. Nothing is applied until you accept it."
-          : "AI drafts need your Gemini API key: save it in the AI Program Import Assistant on the Program page."}
-      </p>
+      {showAi && (
+        <p className="mt-2 text-xs font-semibold leading-5 text-text-2">
+          {hasKey
+            ? "The exercise name, equipment and muscles are sent to Google when you ask for a draft. Nothing is applied until you accept it."
+            : "AI drafts need your Gemini API key: save it in the AI Program Import Assistant on the Program page."}
+        </p>
+      )}
 
       <div className="mt-3">
         <TechniqueDraftReview

@@ -5,6 +5,7 @@ import {
   normalizeSetEntry,
 } from "./measurement.js";
 import { HOLD_REASON, isOverrideActive } from "./overrides.js";
+import { formatDecimal } from "./weightFormat.js";
 
 function toNumber(value, fallback = 0) {
   if (value === null || value === undefined || value === "") {
@@ -828,6 +829,76 @@ function selectExerciseHistory(dayId, exercise, currentSession, sessions = [], i
   };
 }
 
+/**
+ * When an exercise was last performed in this program and with what weight,
+ * from the saved sessions: { performedAt (ms), workingWeight, isBodyweight }
+ * or null when no dated session has a usable log of it. Read-only.
+ *
+ * Identity is the strict rule above; a legacy match without ids also needs
+ * the same day. A lighter session of a deload is training, so it sets the
+ * date, but its load is not a working weight (H5-46): the weight comes from
+ * the newest session outside a deload, and from the deload one only when
+ * there is no other. workingWeight is null when no load was ever logged, 0
+ * with isBodyweight when a weighted bodyweight exercise was done without load.
+ */
+export function getLastExercisePerformance({ exercise, sessions = [] } = {}) {
+  if (!exercise) {
+    return null;
+  }
+
+  const context = getIdentityContext(exercise, null, exercise.dayId ?? null);
+  const measurement = getMeasurementProfile(exercise).measurement;
+  const dated = (Array.isArray(sessions) ? sessions : [])
+    .map((session) => ({ session, time: getSessionTimestamp(session) }))
+    .filter(({ time }) => time !== null)
+    .sort((left, right) => right.time - left.time);
+  let performedAt = null;
+  let deloadWeight = null;
+
+  for (const { session, time } of dated) {
+    if (session.programId && context.programId && session.programId !== context.programId) {
+      continue;
+    }
+
+    const match = resolveExerciseLog(session, exercise, { context });
+
+    if (
+      !match.log ||
+      (match.status !== "exact" && !isCompatibleHistorySession(session, context)) ||
+      !hasUsableExerciseLog(match.log, measurement)
+    ) {
+      continue;
+    }
+
+    performedAt ??= time;
+
+    const setLogs = getSetLogs(match.log);
+    const workingWeight =
+      getTopSetWeight(setLogs, exercise, measurement) ??
+      getOptionalNumber(match.log.topWeight ?? match.log.maxWeight ?? match.log.averageWeight);
+
+    if (workingWeight === null) {
+      continue;
+    }
+
+    const found = {
+      performedAt,
+      workingWeight,
+      isBodyweight:
+        workingWeight === 0 &&
+        setLogs.some((set) => String(set.weight ?? set.actualWeight ?? "").trim().toLowerCase() === "bw"),
+    };
+
+    if (!isDeloadSnapshotSession(session, exercise)) {
+      return found;
+    }
+
+    deloadWeight ??= found;
+  }
+
+  return deloadWeight ?? (performedAt === null ? null : { performedAt, workingWeight: null, isBodyweight: false });
+}
+
 export const wellnessMetrics = [
   { id: "soreness", label: "Soreness" },
   { id: "fatigue", label: "Fatigue" },
@@ -906,13 +977,10 @@ export function formatWeight(weight, exercise) {
     return "Enter kg";
   }
 
-  const formattedWeight = Number.isInteger(numericWeight)
-    ? numericWeight.toString()
-    : numericWeight.toFixed(1);
   const suffix =
     exercise.weightMode && exercise.weightMode !== "kg" ? ` ${exercise.weightMode}` : "";
 
-  return `${formattedWeight} kg${suffix}`;
+  return `${formatDecimal(numericWeight)} kg${suffix}`;
 }
 
 export function isWeightEditable(exercise) {
@@ -1316,14 +1384,99 @@ function getExerciseWorkingWeight(exerciseLog, setLogs, plannedWeight, exercise,
   return getNumericWeight(plannedWeight, exercise);
 }
 
+// Words that name a strength movement. Next to one of them "stretch",
+// "clean" or "explosive" usually says how the movement is done, not what it is.
+const STRENGTH_MOVEMENT =
+  /\b(?:curls?|press(?:es)?|push[- ]?(?:ups?|downs?)|pull[- ]?(?:ups?|downs?|overs?)|chin[- ]?ups?|rows?|extensions?|fl(?:y|ye|yes|ies)|raises?|squats?|deadlifts?|rdls?|lunges?|dips?|shrugs?|thrusts?|bridges?|crunch(?:es)?|kickbacks?|step[- ]?ups?|crushers?|swings?)\b/;
+// Movements done with the body alone unless a load is added, so an unstated
+// load type ("external" is the default) says nothing about them.
+const BODYWEIGHT_MOVEMENT = /\b(?:push[- ]?ups?|pull[- ]?ups?|chin[- ]?ups?|step[- ]?ups?|dips?)\b/g;
+const STRETCH_STYLE = /\bstretch(?:es|ing)?[- ](?:focus|focused|mediated|biased|based|emphasis|emphasi[sz]ed|position)\b/;
+const STRETCH_AS_DETAIL = /\b(?:with|in|at|under|and|a|the|more|deep|full|long|big|max|loaded|extra) stretch(?:es)?\b/;
+// A hyphen counts only with a space ("Lunge Stretch - Left"): "stretch-pause" is a style.
+const STRETCH_AS_NAME = /\bstretch(?:es)?(?= *$| *[(,:]| +-|- | (?:with|on|at|to|for|per|each|hold|left|right)\b)/;
+const CLEAN_STYLE =
+  /\bclean[- ](?:grip|style|stance|rack|deadlifts?|shrugs?|rdls?|romanian|curls?|rows?|reps?|form|technique|tempo)\b/g;
+
+function normalizeNameText(value) {
+  return String(value ?? "").toLowerCase().replace(/[\u2010-\u2015_]/g, "-").replace(/\s+/g, " ").trim();
+}
+
+function hasExternalLoad(exercise) {
+  return exercise.loadType === "external" || exercise.loadType === "optionalExternal";
+}
+
+/**
+ * "Hip Flexor Stretch" is a stretch; "Stretch-Focused Cable Curl" is a curl.
+ * The load type does not decide it: "external" is only the default of an
+ * exercise that states none.
+ */
+function namesStretch(text) {
+  if (!/\bstretch(?:es|ing)?\b/.test(text) || STRETCH_STYLE.test(text)) {
+    return false;
+  }
+
+  return !STRENGTH_MOVEMENT.test(text) || (STRETCH_AS_NAME.test(text) && !STRETCH_AS_DETAIL.test(text));
+}
+
+/** "Hang Clean" and "Box Jump" are athletic; "Clean-Grip Deadlift" and "Squat to Plyo Box" are not. */
+function namesAthleticMovement(text, exercise) {
+  if (/\bjumps?\b|\bpogo\b|\bplyo(?!(?:metric)?[- ]?box)/.test(text)) {
+    return true;
+  }
+
+  // A note in brackets describes the movement in front of it.
+  const main = text.replace(/\([^)]*\)/g, " ");
+  const named = STRENGTH_MOVEMENT.test(main) ? main : text;
+
+  if (/\bclean\b/.test(named.replace(CLEAN_STYLE, " "))) {
+    return true;
+  }
+
+  // "Explosive Bench Press" is a loaded press; "Explosive Push-Ups" are not.
+  return (
+    /\b(?:athletic|explosive|basketball)\b/.test(named) &&
+    !(hasExternalLoad(exercise) && STRENGTH_MOVEMENT.test(named.replace(BODYWEIGHT_MOVEMENT, " ")))
+  );
+}
+
+function getNamedType(exercise, progressionType) {
+  // The last part of the id only: the parts before it name the program.
+  const name = normalizeNameText(exercise.name || String(exercise.id ?? "").split(":").pop().replace(/-/g, " "));
+  const category = normalizeNameText(exercise.category);
+  const declared = [category, progressionType, normalizeNameText(exercise.type)].join(" ");
+
+  if (
+    progressionType === "mobility" ||
+    /\bmobility\b/.test([name, declared, normalizeNameText(exercise.muscleGroup)].join(" ")) ||
+    namesStretch(name) ||
+    (!STRENGTH_MOVEMENT.test(name) && category.split(/[/|,]/).some((part) => namesStretch(part)))
+  ) {
+    return "mobility";
+  }
+
+  if (
+    /\b(?:athletic|explosive|basketball)\b|\bplyo/.test(declared) ||
+    namesAthleticMovement(category, exercise) ||
+    namesAthleticMovement(name, exercise)
+  ) {
+    return "athletic";
+  }
+
+  return null;
+}
+
+/**
+ * The type decides how an exercise progresses. Equipment never decides it,
+ * and grip or style words in a name ("clean-grip", "stretch-focused") do not.
+ */
 export function classifyExerciseType(exercise = {}) {
   const text = [
-    exercise.id,
+    String(exercise.id ?? "").split(":").pop(),
     exercise.name,
     exercise.category,
     exercise.progressionType,
     exercise.muscleGroup,
-    exercise.equipment,
     exercise.type,
   ]
     .filter(Boolean)
@@ -1332,17 +1485,7 @@ export function classifyExerciseType(exercise = {}) {
   const progressionType = String(exercise.progressionType ?? exercise.type ?? "").toLowerCase();
   const priority = String(exercise.priority ?? "").toLowerCase();
   const equipment = String(exercise.equipment ?? "").toLowerCase();
-  const athleticPattern = [
-    /\bathletic\b/,
-    /\bjump\b/,
-    /\bjumps\b/,
-    /\bclean\b/,
-    /\bexplosive\b/,
-    /\bpogo\b/,
-    /\bplyo/,
-    /\bbasketball\b/,
-  ];
-  const mobilityPattern = [/\bmobility\b/, /\bstretch/];
+  const namedType = getNamedType(exercise, progressionType);
   const corePattern = [
     /\bcore\b/,
     /\babs?\b/,
@@ -1382,10 +1525,8 @@ export function classifyExerciseType(exercise = {}) {
 
   let type = "compound";
 
-  if (progressionType === "mobility" || textIncludesAny(text, mobilityPattern)) {
-    type = "mobility";
-  } else if (progressionType === "athletic" || textIncludesAny(text, athleticPattern)) {
-    type = "athletic";
+  if (namedType) {
+    type = namedType;
   } else if (progressionType === "core" || textIncludesAny(text, corePattern)) {
     type = "core";
   } else if (textIncludesAny(text, isolationPattern)) {
@@ -1831,7 +1972,10 @@ export function evaluateExercisePerformance({
   const repsMin = labelRange && (baseRepsMin === null || baseRepsMin === undefined) ? labelRange.min : baseRepsMin;
   const repsMax = labelRange && (baseRepsMax === null || baseRepsMax === undefined) ? labelRange.max : baseRepsMax;
   const targetRPE = planned.targetRPE ?? exercise.targetRPE;
-  const plannedWeight = planned.recommendedWeight ?? exercise.recommendedWeight;
+  // An exercise that was shown a lighter weight after a break and then skipped
+  // keeps its normal weight: the lighter one is never earned.
+  const normalWeight = hasUsableExerciseLog(exerciseLog, measurement) ? null : planned.comeback?.normalWeight ?? null;
+  const plannedWeight = normalWeight ?? planned.recommendedWeight ?? exercise.recommendedWeight;
   const previousPlannedWeight =
     getPlannedExerciseSnapshot(previousExerciseSession, exercise)?.recommendedWeight ?? plannedWeight;
   const workingWeight = getExerciseWorkingWeight(exerciseLog, setLogs, plannedWeight, exercise, measurement);

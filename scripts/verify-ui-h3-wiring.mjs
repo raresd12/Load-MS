@@ -226,7 +226,7 @@ function importsOf(code) {
     const appShell = readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
     const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
     assert.ok(!/overflow-x-hidden|overflow-hidden/.test(appShell), "no ancestor of the pages is a scroll container");
-    assert.equal((appShell.match(/className="app-clip-x /g) ?? []).length, 2, "the shell and main clip the x axis");
+    assert.equal((appShell.match(/className=(?:"|\{`)app-clip-x /g) ?? []).length, 2, "the shell and main clip the x axis");
     assert.match(css, /\.app-clip-x \{\s*overflow-x: hidden;\s*\}/, "fallback for engines without clip");
     assert.match(css, /@supports \(overflow: clip\) \{\s*body,\s*#root,\s*\.app-clip-x \{\s*overflow-x: clip;\s*\}\s*\}/);
   }
@@ -407,7 +407,7 @@ function importsOf(code) {
 {
   assert.ok(programPage.includes('accept="application/json,.json"'), "the program file input still takes JSON only");
   const importFn = programPage.slice(programPage.indexOf("function handleImportFile("), programPage.indexOf("function importPendingAsIs("));
-  assert.ok(importFn.includes("getProgramFileRejection(file.name, file.type)"));
+  assert.ok(importFn.includes("getProgramFileRejection(file.name, file.type, { offerAssistant: showAiAssistant })"));
   assert.ok(importFn.indexOf("getProgramFileRejection(") < importFn.indexOf("new FileReader()"), "a document is refused before it is read");
   assert.ok(importFn.includes("validateProgramShareStrict(share)"));
   assert.ok(helpers.includes('"Use the AI Import Assistant for documents"'));

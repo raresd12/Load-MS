@@ -2,7 +2,9 @@ import {
   athleticAestheticBasketballProgram,
   workoutProgram,
 } from "../config/workoutProgram.js";
+import { getStarterProgram, starterPrograms } from "../config/starterPrograms.js";
 import { exerciseLibraryContentBatches } from "../data/exerciseLibraryContent.js";
+import { isEmptyLibraryValue, isLegacyLibraryText, normalizeLibraryValue } from "./libraryDefaults.js";
 import {
   readStorage,
   readStorageResult,
@@ -165,25 +167,6 @@ function splitMuscles(muscleGroup) {
     .split("/")
     .map((muscle) => muscle.trim())
     .filter(Boolean);
-}
-
-function isEmptyLibraryValue(value) {
-  if (Array.isArray(value)) {
-    return value.filter((item) => String(item ?? "").trim()).length === 0;
-  }
-
-  return value === null || value === undefined || String(value).trim() === "";
-}
-
-function normalizeLibraryValue(value) {
-  if (Array.isArray(value)) {
-    return value
-      .map((item) => String(item ?? "").trim().toLowerCase())
-      .filter(Boolean)
-      .join("|");
-  }
-
-  return String(value ?? "").trim().toLowerCase();
 }
 
 function shouldFillLibraryField(currentValue, seededValue) {
@@ -662,7 +645,8 @@ function applyExerciseLibraryContent(exerciseLibrary, seedLibraryExercises) {
 
       if (
         !isEmptyLibraryValue(contentValue) &&
-        shouldFillLibraryField(nextExercise[field], seededExercise[field])
+        (shouldFillLibraryField(nextExercise[field], seededExercise[field]) ||
+          isLegacyLibraryText(exercise.id, field, nextExercise[field]))
       ) {
         nextExercise[field] = contentValue;
       }
@@ -787,6 +771,16 @@ function applyProgramSeed(state, changedFields, seed) {
   return programMissing;
 }
 
+/**
+ * One Library record as the next app start would leave it: built-in notes that
+ * are missing or still an old built-in text become the current ones, anything
+ * the user wrote stays. The sync compares records this way, so a default from
+ * an older version still counts as a default (decision V1-L1). Pure.
+ */
+export function fillBuiltInLibraryTexts(exercise) {
+  return applyExerciseLibraryContent([exercise], []).exerciseLibrary[0];
+}
+
 function applySeedLibraryContent(state, changedFields, seedLibraryExercises) {
   const merged = applyExerciseLibraryContent(state.exerciseLibrary, seedLibraryExercises);
 
@@ -820,6 +814,55 @@ export function buildDefaultSeedCollections(createdAt = "1970-01-01T00:00:00.000
   applySeedLibraryContent(state, changedFields, [...seed.libraryExercises, ...basketballSeed.libraryExercises]);
 
   return state;
+}
+
+function buildStarterProgramSeed(starter, createdAt = nowIso()) {
+  return buildProgramSeedFromConfig(starter, { programId: starter.id, isDefault: true }, createdAt);
+}
+
+/**
+ * The records installStarterProgramChecked writes for every starter plan, as
+ * { collectionName: list }, with one fixed time (decision LS-4). Pure, for the
+ * sync's default comparison (H6-38), like buildDefaultSeedCollections.
+ */
+export function buildStarterSeedCollections(createdAt = "1970-01-01T00:00:00.000Z") {
+  const state = Object.fromEntries(Object.keys(SEED_STATE_FIELDS).map((field) => [field, []]));
+  starterPrograms.forEach((starter) => {
+    applyProgramSeed(state, new Set(), { ...buildStarterProgramSeed(starter, createdAt), libraryExercises: [] });
+  });
+  return state;
+}
+
+/**
+ * Decision LS-4: adds a starter plan (add-only by id, so a plan that is
+ * already there keeps its earned progress) and makes it active, in one
+ * checked batch. Returns { ok: true, programId } or { ok: false, error, code }.
+ */
+export function installStarterProgramChecked(programId) {
+  const starter = getStarterProgram(programId);
+
+  if (!starter) {
+    return { ok: false, error: "Program not found.", programId: null };
+  }
+
+  if (getCorruptSeedStorageKeys().length) {
+    return { ok: false, error: "Some saved data could not be read, so the plan was not added.", programId: null };
+  }
+
+  const state = readSeedState();
+  const changedFields = new Set();
+  const seed = buildStarterProgramSeed(starter);
+  applyProgramSeed(state, changedFields, seed);
+  applySeedLibraryContent(state, changedFields, seed.libraryExercises);
+
+  const writeResult = writeStorageBatch([
+    ...buildSeedEntries(state, changedFields),
+    { key: STORAGE_KEYS.activeProgramId, value: starter.id },
+  ]);
+
+  return writeResult.ok
+    ? { ok: true, programId: starter.id }
+    : { ok: false, error: writeResult.error, code: writeResult.code, programId: null };
 }
 
 function resolveActiveProgramIdInMemory(programs) {
@@ -1276,6 +1319,22 @@ function collectTargetPatchErrors(existingExercise, patch) {
 }
 
 /**
+ * `targetChangedAt` (ISO time) on a stored ProgramExercise: when its
+ * prescription last changed. A plan rebuilt from an older session leaves that
+ * exercise on its target (historyChange.js). Written when the prescription
+ * changes and when saving the target again resets the earned progression, not
+ * by a notes edit; a record without it has no known change.
+ */
+function stampTargetChange(record, changedAt) {
+  return { ...record, targetChangedAt: changedAt };
+}
+
+/** The record without its change time, for a copy under a new id. */
+function withoutTargetChange({ targetChangedAt, ...record }) {
+  return record;
+}
+
+/**
  * Decision 19.4-2. Edits a custom program target and deletes the stored
  * progression for that programExerciseId in the same batch, so the next session
  * starts from the new target. Missing patch fields keep their current values.
@@ -1330,7 +1389,7 @@ export function updateProgramExerciseTargetChecked(programId, programExerciseId,
     };
   }
 
-  const updatedExercise = applyProgramExerciseTargetPatch(programExercises[existingIndex], patch);
+  let updatedExercise = applyProgramExerciseTargetPatch(programExercises[existingIndex], patch);
   // H5 fix round 1 (decision H5-17): the target's unit wins. A target typed
   // in another unit than the explicit measurement ("45 s" on a "reps"
   // exercise) drops the explicit field, so the label is never served as the
@@ -1341,15 +1400,24 @@ export function updateProgramExerciseTargetChecked(programId, programExerciseId,
     delete updatedExercise.measurement;
   }
 
-  const nextProgramExercises = [...programExercises];
-  nextProgramExercises[existingIndex] = updatedExercise;
-
   const progressions = getProgramProgressions();
   const nextProgressions = progressions.filter(
     (progression) =>
       !(progression.programId === programId && progression.programExerciseId === programExerciseId),
   );
   const deletedProgression = nextProgressions.length !== progressions.length;
+
+  const isTargetSaved = PROGRAM_EXERCISE_TARGET_FIELDS.some((field) => field !== "notes" && hasOwn(patch, field));
+
+  if (
+    (deletedProgression && isTargetSaved) ||
+    prescriptionChanged(programExercises[existingIndex], updatedExercise, new Map())
+  ) {
+    updatedExercise = stampTargetChange(updatedExercise, nowIso());
+  }
+
+  const nextProgramExercises = [...programExercises];
+  nextProgramExercises[existingIndex] = updatedExercise;
 
   const entries = [{ key: STORAGE_KEYS.programExercises, value: nextProgramExercises }];
 
@@ -1406,7 +1474,7 @@ export function updateProgramExerciseProfileChecked(programId, programExerciseId
     return { ok: false, error: "Nothing to update.", errors: ["Nothing to update."], exercise: null };
   }
 
-  const updatedExercise = { ...programExercises[existingIndex] };
+  let updatedExercise = { ...programExercises[existingIndex] };
 
   touched.forEach((field) => {
     const value = field === "profileOverrides" ? cleanProfileOverrides(input[field]) : input[field];
@@ -1447,6 +1515,7 @@ export function updateProgramExerciseProfileChecked(programId, programExerciseId
   let overrideRemoval = { removed: 0, records: null };
 
   if (measurementChanged) {
+    updatedExercise = stampTargetChange(updatedExercise, nowIso());
     const progressions = getProgramProgressions();
     const nextProgressions = progressions.filter(
       (progression) => !(progression.programId === programId && progression.programExerciseId === programExerciseId),
@@ -1697,6 +1766,26 @@ export function getExerciseById(exerciseId) {
       (exercise) => exercise.id === exerciseId,
     ) ?? null
   );
+}
+
+/**
+ * What is still known of a program exercise that was removed: its Library entry
+ * from the generated id ("<program>:<day>:<library id>" or
+ * "<program>:exercise-<n>-<library id>[-<copy>]"), only when that entry exists.
+ * Returns { exerciseId, name, loadType, weightMode } or null.
+ */
+export function describeRemovedProgramExercise(programExerciseId) {
+  const lastPart = String(programExerciseId ?? "").split(":").slice(1).pop() ?? "";
+  const slug = lastPart.replace(/^exercise-\d+-/, "");
+  const libraryExercise = [slug, slug.replace(/-\d+$/, "")].map(getExerciseById).find(Boolean) ?? null;
+
+  if (!libraryExercise) {
+    return null;
+  }
+
+  const { loadType, weightMode } = resolveProgramExerciseLoadProfile({ exerciseId: libraryExercise.id }, libraryExercise);
+
+  return { exerciseId: libraryExercise.id, name: libraryExercise.name, loadType, weightMode };
 }
 
 export function getExerciseLibrary() {
@@ -2079,6 +2168,8 @@ export function upsertProgramProgressionsFromPlan(programId, plan) {
  *   programStatePatch,   // partial ProgramState (optional)
  *   deleteProgressionsForDayId, // day id whose stored progressions are removed
  *                        // (decision new-E: last session of a day deleted)
+ *   deleteProgressionsForExerciseIds, // program exercise ids whose stored
+ *                        // progression is removed (their target is newer)
  * })
  *
  * Any of sessions / nextPlans / workoutDrafts left `undefined` is not written.
@@ -2091,7 +2182,8 @@ export function upsertProgramProgressionsFromPlan(programId, plan) {
  * - a NEW training session (id not stored before, with a generated plan)
  *   consumes one session of every hold / manual override whose exercise it
  *   logged (records at 0 or past their until date are removed, H5-6) and one
- *   session of an active deload (cleared at 0, H5-7);
+ *   session of an active deload (cleared at 0, H5-7); one that was started
+ *   after the date of the session (a workout saved late) is not consumed;
  * - plan entries flagged held / deloadSession write no progression.
  *
  * Returns { ok: true, writtenKeys, progressions, programState,
@@ -2107,6 +2199,7 @@ export function persistWorkoutSave({
   plan,
   programStatePatch,
   deleteProgressionsForDayId = null,
+  deleteProgressionsForExerciseIds = [],
 } = {}) {
   const updatedAt = nowIso();
   const entries = [];
@@ -2136,19 +2229,21 @@ export function persistWorkoutSave({
     ];
     let currentProgressions = getProgramProgressions();
 
-    if (deleteProgressionsForDayId) {
-      const dayExerciseIds = new Set(
-        asArray(readStorage(STORAGE_KEYS.programExercises, []))
+    if (deleteProgressionsForDayId || deleteProgressionsForExerciseIds.length) {
+      const removedIds = new Set([
+        ...deleteProgressionsForExerciseIds,
+        ...asArray(readStorage(STORAGE_KEYS.programExercises, []))
           .filter(
             (programExercise) =>
+              deleteProgressionsForDayId &&
               programExercise.programId === programId &&
               programExercise.dayId === deleteProgressionsForDayId,
           )
           .map((programExercise) => programExercise.id),
-      );
+      ]);
       const remaining = currentProgressions.filter(
         (progression) =>
-          !(progression.programId === programId && dayExerciseIds.has(progression.programExerciseId)),
+          !(progression.programId === programId && removedIds.has(progression.programExerciseId)),
       );
       removedProgressionCount = currentProgressions.length - remaining.length;
       currentProgressions = remaining;
@@ -2175,8 +2270,11 @@ export function persistWorkoutSave({
       Boolean(savedSession) && !storedSessionIds.has(savedSession.id) && asArray(plan.exercises).length > 0;
 
     if (isNewTrainingSession) {
-      const loggedIds = getLoggedProgramExerciseIds(savedSession, plan);
-      const consumed = consumeOverrideSessions(getProgramOverrides(), {
+      const overrides = getProgramOverrides();
+      const loggedIds = getLoggedProgramExerciseIds(savedSession, plan).filter(
+        (id) => !isLaterThan(findOverrideRecord(overrides, id, programId)?.createdAt, savedSession.date),
+      );
+      const consumed = consumeOverrideSessions(overrides, {
         programId,
         loggedProgramExerciseIds: loggedIds,
         sessionDate: savedSession.date ?? null,
@@ -2207,7 +2305,7 @@ export function persistWorkoutSave({
     if (isNewTrainingSession) {
       const currentState = getProgramStates().find((state) => state.programId === programId) ?? null;
 
-      if (isDeloadActive(currentState?.deload)) {
+      if (isDeloadActive(currentState?.deload) && !isLaterThan(currentState.deload.startedAt, savedSession.date)) {
         const remaining = Number.isFinite(currentState.deload.remainingSessions)
           ? currentState.deload.remainingSessions - 1
           : null;
@@ -2260,6 +2358,11 @@ export function persistWorkoutSave({
     consumedOverrides,
     expiredOverrides,
   };
+}
+
+/** True when both times are readable and `value` is after `reference`. */
+export function isLaterThan(value, reference) {
+  return Date.parse(value ?? "") > Date.parse(reference ?? "");
 }
 
 // The program exercise ids a saved session logged at least one set for
@@ -2373,6 +2476,7 @@ export function getProgramDayViewModels(programId, options = {}) {
         videoUrl: libraryExercise?.videoUrl || libraryExercise?.video_url || "",
         notes: programExercise.notes ?? "",
         isOptional: Boolean(programExercise.isOptional),
+        targetChangedAt: programExercise.targetChangedAt ?? null,
       };
     });
     const legacyDay = getLegacyDayConfig(day.id);
@@ -2445,7 +2549,7 @@ export function exportProgramShare(programId) {
     },
     days,
     sections,
-    programExercises,
+    programExercises: programExercises.map(withoutTargetChange),
     libraryExercises,
   };
 }
@@ -2456,7 +2560,7 @@ export function validateProgramShare(share) {
   }
 
   if (share.type !== PROGRAM_SHARE_TYPE) {
-    return { valid: false, error: "This file is not an RPE Tracker program share." };
+    return { valid: false, error: "This file is not a Load MS program." };
   }
 
   if (!share.program || typeof share.program !== "object" || !String(share.program.name ?? "").trim()) {
@@ -2993,7 +3097,7 @@ export function importProgramShare(share) {
     const sectionKey = String(programExercise.sectionId ?? "");
 
     return {
-      ...programExercise,
+      ...withoutTargetChange(programExercise),
       id: `${newProgramId}:exercise-${index + 1}-${programExercise.exerciseId}`,
       programId: newProgramId,
       dayId: importedDayId,
@@ -3158,7 +3262,7 @@ export function duplicateProgram(programId) {
     dayId: dayIdMap.get(section.dayId),
   }));
   const copiedProgramExercises = sourceProgramExercises.map((programExercise) => ({
-    ...programExercise,
+    ...withoutTargetChange(programExercise),
     id: programExerciseIdMap.get(programExercise.id),
     programId: newProgramId,
     dayId: dayIdMap.get(programExercise.dayId),
@@ -3723,6 +3827,7 @@ export function applyProgramDraft(draft) {
 
   const nextProgramExercises = records.programExercises.map((record) => {
     const existing = existingExerciseById.get(record.id);
+    const isChanged = Boolean(existing) && prescriptionChanged(existing, record, libraryById);
 
     if (!existing) {
       addedCount += 1;
@@ -3731,7 +3836,7 @@ export function applyProgramDraft(draft) {
 
     keptIds.add(record.id);
 
-    if (prescriptionChanged(existing, record, libraryById)) {
+    if (isChanged) {
       changedIds.push(record.id);
     }
 
@@ -3749,7 +3854,7 @@ export function applyProgramDraft(draft) {
       }
     });
 
-    return merged;
+    return isChanged ? stampTargetChange(merged, updatedAt) : merged;
   });
   const removedIds = [...existingExerciseById.keys()].filter((id) => !keptIds.has(id));
   const removedIdSet = new Set(removedIds);

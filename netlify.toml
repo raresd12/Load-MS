@@ -4,3 +4,56 @@
 
 [build.environment]
   NODE_VERSION = "24"
+
+# scripts/serve-dist.mjs serves these exact headers to the browser tests, and
+# scripts/verify-platform-headers.mjs checks them. Two rules never set the same
+# header on one path: Netlify would have to merge them.
+#
+# connect-src must hold the origin of VITE_SYNC_API_URL (.env.production) and
+# the Gemini origin. No "upgrade-insecure-requests": the browser tests run over
+# http on 127.0.0.1. Vibration needs no entry in Permissions-Policy.
+#
+# object-src and frame-src hold blob: only, for the PDF shown next to its
+# extraction in the import review (SourceReviewPanel.jsx); Chromium needs both.
+[[headers]]
+  for = "/*"
+
+  [headers.values]
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://loadms.178-104-51-43.nip.io https://generativelanguage.googleapis.com; worker-src 'self'; manifest-src 'self'; object-src blob:; frame-src blob:; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), screen-wake-lock=(self)"
+
+# File names in /assets/ hold a content hash, so a changed file has a new name.
+[[headers]]
+  for = "/assets/*"
+
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+# Everything else keeps Netlify's default, which is this same value. It is
+# written out for the files that decide which version of the app is running.
+[[headers]]
+  for = "/"
+
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+  for = "/index.html"
+
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+  for = "/sw.js"
+
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+  for = "/manifest.webmanifest"
+
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"

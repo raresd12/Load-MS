@@ -407,11 +407,12 @@ export function classifyExtractionError(message) {
 // ---------------------------------------------------------------------------
 
 /**
- * getProgramFileRejection(fileName, mimeType) -> "" for a file the program
- * import may try to read as JSON, or the message for a document / image:
- * those belong to the AI Import Assistant.
+ * getProgramFileRejection(fileName, mimeType, { offerAssistant }) -> "" for a
+ * file the program import may try to read as JSON, or the message for a
+ * document / image. The message names the AI Import Assistant only when it is
+ * shown on this device (aiFeature.js).
  */
-export function getProgramFileRejection(fileName, mimeType) {
+export function getProgramFileRejection(fileName, mimeType, { offerAssistant = false } = {}) {
   const name = cleanText(fileName);
   const lower = name.toLowerCase();
   const mime = cleanText(mimeType).toLowerCase().split(";")[0].trim();
@@ -429,7 +430,8 @@ export function getProgramFileRejection(fileName, mimeType) {
     return "";
   }
 
-  return `"${name || "This file"}" is not a program file (.json exported by this app). ${PROGRAM_FILE_DOCUMENT_HINT}.`;
+  const message = `"${name || "This file"}" is not a program file (.json exported by this app).`;
+  return offerAssistant ? `${message} ${PROGRAM_FILE_DOCUMENT_HINT}.` : message;
 }
 
 // ---------------------------------------------------------------------------
@@ -953,8 +955,8 @@ const ENGLISH_MARKERS = /\b(?:the|and|with|your|keep|without|when|into|from)\b/g
 /**
  * detectLibraryLanguage(entries) -> "ro" | "en": the language the Library's
  * technique text is written in, which is the language new drafts are asked
- * in. The seeded Library is Romanian; an empty Library gives "ro" as well
- * (the default of aiTechnique.js).
+ * in. The built-in Library is English (decision V1-L1); an empty Library
+ * gives "en" as well (the default of aiTechnique.js).
  */
 export function detectLibraryLanguage(entries) {
   let romanian = 0;
@@ -969,5 +971,5 @@ export function detectLibraryLanguage(entries) {
       english += (text.match(ENGLISH_MARKERS) ?? []).length;
     });
 
-  return english > romanian ? "en" : "ro";
+  return romanian > english ? "ro" : "en";
 }

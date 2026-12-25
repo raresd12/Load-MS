@@ -1,8 +1,8 @@
 // Phase H4 Track A: src/lib/sessionEdit.js (moved verbatim from src/App.jsx).
-// Decision new-E / new-H: the History editor rebuilds a session with the same
-// day-driven normalisation as the save path, so
+// Decision new-E: the History editor changes only what the user changed, so
 // - an edit round-trip keeps id / date / program / day identity and set ids;
-// - an exercise no longer in the program day is dropped from the edited session;
+// - an exercise no longer in the program day stays in the edited session
+//   (replaces decision new-H; details in verify-session-edit-retained.mjs);
 // - invalid edits are refused and nothing is rebuilt;
 // - the builders never mutate the session they read (delete never drops anything:
 //   deleting is a filter in App state, no builder touches other sessions).
@@ -311,16 +311,23 @@ assert.equal(stringifyDraftValue("BW"), "BW");
   assert.deepEqual(again.session.workoutSets, edited.workoutSets);
 }
 
-// Decision new-H: an exercise that left the program day is dropped by the edit.
+// An exercise that left the program day is kept by the edit (was new-H: dropped).
 {
   const result = rebuildSessionFromEdits(savedSession, dayWithoutRow, { sessionNotes: "row removed" });
   assert.equal(result.ok, true);
-  assert.deepEqual(Object.keys(result.session.exercises), ["pe-bench"]);
-  assert.ok(result.session.workoutSets.every((entry) => entry.programExerciseId === "pe-bench"));
-  assert.equal(result.session.workoutSets.length, 3);
-  assert.equal(result.session.analytics.exerciseCount, 1);
-  assert.equal(result.session.analytics.loggedSetCount, 2);
+  assert.deepEqual(result.session.exercises, savedSession.exercises);
+  assert.deepEqual(result.session.workoutSets, savedSession.workoutSets);
+  assert.equal(result.session.analytics.exerciseCount, 2);
+  assert.equal(result.session.analytics.loggedSetCount, 3);
   assert.equal(result.session.plannedExercises["pe-row"].sets, 2, "the planned snapshot is history and stays as saved");
+}
+
+// After a break the snapshot keeps the normal weight next to the lighter one.
+{
+  const plan = { exercises: [{ exerciseId: dayWithBoth.exercises[0].id, recommendedWeight: 50, comeback: { weeksAway: 8, factor: 0.9, baseWeight: 55, normalWeight: 60, message: "x" } }] };
+  const snapshot = buildPlannedExercisesSnapshot(dayWithBoth, plan);
+  assert.deepEqual(snapshot[dayWithBoth.exercises[0].id].comeback, { factor: 0.9, normalWeight: 60 });
+  assert.equal("comeback" in snapshot[dayWithBoth.exercises[1].id], false);
 }
 
 // Invalid edits are refused; nothing is rebuilt.

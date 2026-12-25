@@ -54,6 +54,7 @@ try {
   // H4 (decision H4-6): the pages and program components moved out of App.jsx.
   const programPage = read("src/pages/ProgramPage.jsx");
   const programCard = read("src/components/program/ProgramCard.jsx");
+  const aiEditForm = read("src/components/program/ProgramAiEditForm.jsx");
   const progressPage = read("src/pages/ProgressPage.jsx");
   const main = read("src/main.jsx");
   const banner = read("src/components/PwaUpdateBanner.jsx");
@@ -135,7 +136,8 @@ try {
   assert.ok(programCard.includes("!isDefaultProgram && onEditProgram"), "Edit Program only on custom programs");
   assert.ok(programCard.includes("!isDefaultProgram && onOpenStudio"), "Edit with AI only on custom programs");
   assert.ok(programCard.includes("Duplicate to Edit"), "defaults keep Duplicate to edit");
-  assert.ok(programCard.includes('origin: "ai-edit"') && programCard.includes("extractProgramEditWithAi({ share, instruction: cleanInstruction })"));
+  // V1-G1: the AI edit form is its own file, loaded only when it is opened.
+  assert.ok(aiEditForm.includes('origin: "ai-edit"') && aiEditForm.includes("extractProgramEditWithAi({ share, instruction: cleanInstruction })"));
   assert.ok(app.includes("...result.removedProgramExerciseIds, ...result.changedProgramExerciseIds"), "nextPlans cleared for removed + changed exercises");
   assert.ok(studio.includes("saveDraftToStorage(working)"), "the working copy is autosaved");
   assert.ok(studio.includes("deleteStoredDraft(working.draftId)"), "the stored copy is removed on save / cancel");

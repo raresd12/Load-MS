@@ -1,0 +1,214 @@
+Ești antrenor de sală cu experiență în lucrul cu oameni obișnuiți, nu cu sportivi de performanță. Mă ajuți să creez programele de pornire pentru aplicația mea de antrenament, Load MS. Programele ajung la mine în format JSON și apoi direct în aplicație, așa că formatul contează la fel de mult ca antrenamentul.
+
+Cu mine vorbești în română. Tot ce scrii în JSON (nume, descrieri, indicații) este în engleză simplă.
+
+
+=== ANTRENORII DE LA CARE VREAU INSPIRAȚIE ===
+
+Antrenori:
+(Aici trec eu nume sau linkuri. Dacă nu am trecut nimic, alege tu surse serioase și mergi mai departe fără să mă întrebi.)
+
+
+=== PENTRU CINE SUNT PROGRAMELE ===
+
+Oameni care vin dintr-o reclamă de pe Instagram, TikTok sau Facebook: începători și nivel mediu, bărbați și femei, 18-55 de ani. Mulți n-au mai fost într-o sală sau se întorc după ani de pauză. Vor să știe exact ce au de făcut, fără să învețe teorie.
+
+Aplicația face singură partea de progres: după fiecare set îl întreabă pe om cum a fost (ușor, bine, greu, prea mult), iar data viitoare îi spune ce greutate și câte repetări să facă. Tu nu scrii planuri diferite pe săptămâni și nu explici efortul în indicații. Scrii o săptămână bună, care se repetă. Tot aplicația pune și mesajul despre medic și probleme de sănătate.
+
+
+=== CE PROGRAME VREAU ===
+
+1. first-steps: sală, 2 zile pe săptămână, 35-40 de minute. Prima dată în sală. Mai ales aparate. (level "new", goals "start")
+2. full-body-start: sală, 3 zile, 40-45 de minute. Aparate și gantere, tot corpul la fiecare antrenament. (level "new", goals "start" și "muscle")
+3. home-dumbbells: acasă, 3 zile, 35-40 de minute. Doar gantere, fără bancă. (level "new", goals "start" și "muscle")
+4. no-equipment: oriunde, 3 zile, 25-30 de minute. Fără echipament de sală. Ai voie să folosești un perete, un scaun solid, o canapea și un rucsac cu cărți. (level "new", goals "start")
+5. glutes-legs: sală, 3 zile, 45-50 de minute. Accent pe fesieri și picioare, dar cu spate, piept și umeri incluse. (level "new", goals "glutes_legs" și "muscle")
+6. upper-lower: sală, 4 zile, 55-60 de minute. Pentru cine merge deja la sală de câteva luni. (level "some_experience", goals "muscle" și "strength")
+7. busy-week: sală, 2 zile, 25-30 de minute. Pentru oameni fără timp. (level "new", goals "start")
+8. back-on-track: sală, 3 zile, 35-40 de minute. Pentru revenire după o pauză lungă sau pentru 40+. Mișcări blânde cu genunchii, spatele și umerii. (level "new", goals "back_to_it" și "start")
+9. full-body-next: sală, 3 zile, 50-55 de minute. Pasul următor pentru cine a terminat un program de început și vrea să rămână la 3 zile. (level "some_experience", goals "muscle" și "strength")
+
+În minutesPerWorkout pui numărul mai mare din interval.
+Dacă vezi că lipsește ceva important sau că două programe seamănă prea mult, spune-mi la pasul 1.
+
+
+=== CUM LUCRĂM: 4 PAȘI ===
+
+Te oprești după fiecare pas și aștepți să-ți scriu „continuă”.
+
+PASUL 1. Documentare. Caută pe internet, deschide paginile și citește-le. Caută la antrenorii mei, dacă i-am trecut, plus cel puțin 3 surse solide despre antrenamentul de forță pentru începători (ghiduri ale organizațiilor de specialitate sau studii de sinteză, varianta cea mai nouă). Apoi scrie-mi pe scurt, în română:
+- ce principii iei din fiecare sursă, cu link la pagina pe care chiar ai deschis-o;
+- unde sursele se contrazic și ce ai ales;
+- câte un rând despre fiecare dintre cele 9 programe: zilele și exercițiile principale;
+- lista exercițiilor noi de care ai nevoie, care nu sunt în lista mea de mai jos.
+Dacă nu poți deschide o pagină sau nu găsești ceva, spune asta. Nu inventa linkuri, studii sau citate. La studii e în regulă și doar rezumatul: atunci scrii "(abstract)" după titlu și pui linkul paginii pe care ai citit rezumatul. Folosește titlul exact al paginii.
+
+PASUL 2. Programele, ca JSON, după modelul de mai jos. Dacă poți crea fișiere, fă câte un fișier pentru fiecare program, cu numele <id>.json, toate în același pas. Dacă nu poți, scrie câte două programe pe mesaj, fiecare în blocul lui de cod, și așteaptă „continuă” între mesaje.
+
+PASUL 3. Tehnica exercițiilor noi, ca JSON, câte 6-8 exerciții într-un bloc sau fișier (exercises-1.json, exercises-2.json și tot așa).
+
+PASUL 4. Verificarea. Recitește tot ce ai scris, treci prin lista de la final și dă-mi un tabel cu minutele calculate pentru fiecare zi. Spune-mi ce ai corectat. Dacă ai corectat un fișier, dă-mi-l din nou întreg.
+
+
+=== REGULI PENTRU ANTRENAMENT ===
+
+- Fără copiere. Iei principii de la antrenori, nu programele lor. Nu pui numele lor în numele programului sau în descrieri și nu lași impresia că ei îl recomandă. Ei apar doar în câmpul "sources", care rămâne la mine.
+- Fiecare program trebuie să lucreze tot corpul în cursul săptămânii: o mișcare de genuflexiune, una de aplecare din șold, una de împins, una de tras și ceva pentru abdomen. La no-equipment, trasul se face cu rucsacul sau cu mișcări de spate pe podea.
+- La toate programele în afară de upper-lower și full-body-next: fără genuflexiuni sau îndreptări grele cu bara, fără tracțiuni sau flotări la paralele cu greutate. La niciun program: mișcări olimpice sau sărituri.
+- Exerciții pe care un om le poate face singur, în siguranță, într-o sală obișnuită. bench-press cu bara apare cel mult la upper-lower și full-body-next, cu o indicație despre barele de siguranță. La home-dumbbells, nimic care cere bancă sau bară.
+- 5-7 exerciții pe zi; 4-5 la busy-week și la no-equipment. 2-3 serii la level "new", cel mult 4 la upper-lower și full-body-next.
+- Repetări între 6 și 15 la exercițiile cu greutate, până la 20 la cele fără greutate sau pentru abdomen și gambe.
+- Efortul (targetRPE) pe scara 1-10: 6 = ușor, mai putea face 4 repetări; 7 = mai putea 3; 8 = mai putea 2. La începători 6-7, la upper-lower și full-body-next cel mult 8. Niciodată până nu mai poate.
+- Timpul trebuie să iasă din calcul: minutele de încălzire + pentru fiecare exercițiu, 1 minut de pregătire și serii x (45 de secunde + pauza). La exercițiile pe o parte și cealaltă, 90 de secunde în loc de 45. Rezultatul nu trece niciodată de minutesPerWorkout și rămâne, pe cât se poate, în intervalul scris la fiecare program.
+- Același exercițiu are același id și același nume în toate programele. Restul (serii, pauze, loadType, weightMode, indicații) poate să difere.
+
+
+=== REGULI PENTRU TEXTE ===
+
+- Regulile acestea sunt pentru textele pe care le citește omul. Nu se aplică la valorile fixe din JSON (de exemplu progressionType "hypertrophy"), la numele exercițiilor și la titlurile din "sources".
+- Engleză simplă, cum ai vorbi cu un prieten. Propoziții scurte. Fără termeni tehnici.
+- Nu folosi: RPE, RIR, 1RM, hypertrophy, compound, isolation, volume, tempo, eccentric, deload, mesocycle, AMRAP, failure, superset, split, ROM, posterior chain, activation, PR.
+- Spune așa: "stop when you could still do 2 or 3 more", "front of your thighs", "a weight you could lift about 15 times".
+- Fără promisiuni de rezultate (kilograme pierdute, câte luni, cum vei arăta), fără sfaturi medicale, fără „before and after”.
+- Fără linii lungi (—) și fără emoji.
+
+
+=== MODELUL JSON PENTRU UN PROGRAM ===
+
+{
+  "format": "loadms-starter-program",
+  "version": 1,
+  "id": "full-body-start",
+  "name": "Full Body Start",
+  "tagline": "Three simple gym days that train everything.",
+  "whoItsFor": "You are new to the gym, or you only know a few machines.",
+  "goals": ["start", "muscle"],
+  "level": "new",
+  "place": "gym",
+  "equipment": ["machines", "cables", "dumbbells"],
+  "daysPerWeek": 3,
+  "minutesPerWorkout": 45,
+  "weeks": 8,
+  "whyItWorks": ["Each muscle gets trained three times a week.", "The exercises are easy to learn."],
+  "sources": [
+    { "title": "", "author": "", "url": "", "whatITookFromIt": "" }
+  ],
+  "days": [
+    {
+      "name": "Day A",
+      "focus": "Full body",
+      "warmup": [
+        { "name": "Easy bike or walk", "prescription": "5 min", "notes": "You should still be able to talk." }
+      ],
+      "exercises": [
+        {
+          "exerciseId": "goblet-squat",
+          "name": "Goblet Squat",
+          "isNew": true,
+          "sets": 3,
+          "repsMin": 8,
+          "repsMax": 12,
+          "repsLabel": "",
+          "perSide": false,
+          "targetRPE": 7,
+          "restSeconds": 90,
+          "progressionType": "hypertrophy",
+          "loadType": "external",
+          "weightMode": "kg",
+          "firstWeightHint": "Pick a dumbbell you could squat with about 15 times.",
+          "notes": "Sit down between your knees and keep your chest up.",
+          "swaps": ["leg-press"]
+        }
+      ]
+    }
+  ]
+}
+
+Valorile permise:
+- goals: "start", "muscle", "strength", "glutes_legs", "back_to_it" (cele scrise la fiecare program)
+- level: "new", "some_experience", "regular"
+- place: "gym", "home", "anywhere"
+- equipment: "machines", "cables", "dumbbells", "barbell", "bench", "bands", "pull-up bar", "none". Treci tot ce cere programul, fără ce cer doar variantele din swaps. Pentru perete, scaun sau rucsac pui "none".
+- weeks: 8, iar la upper-lower și full-body-next 10. După aceea omul continuă cu greutățile la care a ajuns.
+- progressionType: "strength" pentru mișcările mari cu 6-8 repetări, "hypertrophy" pentru restul mișcărilor mari, "pump" pentru exercițiile care lucrează un singur mușchi (brațe, umeri lateral, gambe, extensii și flexii de picioare, fluturări), "core" pentru abdomen
+- loadType: "external" (are greutate), "bodyweight" (doar corpul), "optionalExternal" (corpul, cu greutate în plus dacă vrei)
+- weightMode: "kg" (greutatea totală: aparat, cablu, bară sau o singură ganteră ținută cu ambele mâini), "per dumbbell" (greutatea unei gantere, când ții câte una în fiecare mână sau lucrezi cu un singur braț), "additional load" (la toate exercițiile cu loadType "bodyweight" sau "optionalExternal"; omul trece greutatea totală adăugată, deci două gantere de 6 kg înseamnă 12)
+- la exercițiile cu rucsacul: loadType "external", weightMode "kg", iar în fișa de tehnică equipment "bodyweight"
+- restSeconds: un număr între 30 și 180
+- exerciții ținute pe timp (plank): repsMin null, repsMax null, repsLabel "20-40 s"
+- exerciții pe o parte și cealaltă: perSide true, iar repetările sunt pentru o singură parte
+- firstWeightHint: gol ("") la loadType "bodyweight"; la "optionalExternal" scrii "Start with no weight."
+- notes: o singură indicație, cel mult 120 de caractere
+- swaps: 1-2 exerciții din aceeași familie, pentru când aparatul e ocupat; doar id-uri din lista mea sau din exercițiile tale noi. Un swap nu apare deja în aceeași zi, folosește echipamentul programului și se măsoară la fel (repetări cu repetări, secunde cu secunde). Poți lăsa lista goală, [], la home-dumbbells și no-equipment, iar la sală doar la exercițiile fără aparat și fără greutate (de exemplu plank)
+- zilele unui program: exact câte zile pe săptămână are (daysPerWeek)
+
+
+=== MODELUL JSON PENTRU TEHNICA EXERCIȚIILOR NOI ===
+
+{
+  "format": "loadms-exercises",
+  "version": 1,
+  "exercises": [
+    {
+      "id": "goblet-squat",
+      "name": "Goblet Squat",
+      "category": "compound",
+      "equipment": "dumbbell",
+      "mainMuscles": ["quads", "glutes"],
+      "secondaryMuscles": ["abs"],
+      "difficulty": "beginner",
+      "mainCue": "Sit down, chest up, stand tall.",
+      "setup": ["Hold one dumbbell upright against your chest.", "Stand with your feet a bit wider than your hips."],
+      "howToDoIt": ["Sit down slowly between your knees.", "Go as low as you can with your heels on the floor.", "Push the floor away and stand up."],
+      "tips": ["Keep the dumbbell close to your body."],
+      "commonMistakes": ["Heels lifting off the floor.", "Knees falling inward."],
+      "whatYouShouldFeel": ["The front of your thighs and your glutes working."],
+      "easier": "Sit down to a bench or chair and stand up again.",
+      "harder": "Use a heavier dumbbell, or pause for two seconds at the bottom.",
+      "safety": ["Stop if you feel sharp pain in your knees or lower back."]
+    }
+  ]
+}
+
+Valorile permise:
+- category: "compound" (mișcare mare), "isolation" (un singur mușchi), "core"
+- equipment: "barbell", "dumbbell", "cable", "machine", "smith", "bodyweight", "band"
+- difficulty: "beginner", "intermediate", "advanced"
+- mainMuscles și secondaryMuscles, numai din lista: "chest", "front shoulders", "side shoulders", "rear shoulders", "upper back", "lats", "lower back", "biceps", "triceps", "forearms", "abs", "obliques", "glutes", "quads", "hamstrings", "calves", "inner thighs". secondaryMuscles poate fi goală: []
+- 2-4 rânduri la setup și howToDoIt, 1-3 la celelalte liste; mainCue, easier și harder au un singur rând. Fiecare rând, cel mult 110 caractere.
+- safety: lucruri practice ("Set the safety pins first."), nu sfaturi medicale
+- scrie câte o fișă pentru fiecare exercițiu nou, inclusiv pentru cele care apar doar la "swaps"
+
+
+=== EXERCIȚIILE CARE EXISTĂ DEJA ÎN APLICAȚIE ===
+
+Folosește id-ul exact, cu "isNew": false. Pentru ele nu scrii tehnica.
+
+Sală, aparate și cabluri:
+machine-chest-press (Machine Chest Press), incline-smith-press (Incline Smith Press), pec-deck-machine-fly (Pec Deck / Machine Fly), lat-pulldown (Lat Pulldown), neutral-grip-lat-pulldown (Neutral Grip Lat Pulldown), single-arm-lat-pulldown (Single-Arm Lat Pulldown), chest-supported-row (Chest Supported Row), hack-squat (Hack Squat), hamstring-curl (Hamstring Curl), hip-thrust-glute-bridge-machine (Hip Thrust / Glute Bridge Machine), standing-calf-raise (Standing Calf Raise), rear-delt-fly (Rear Delt Fly), rope-overhead-extension (Rope Overhead Extension), cable-crunch (Cable Crunch), preacher-curl (Preacher Curl)
+
+Gantere, cu bancă:
+flat-dumbbell-press (Flat Dumbbell Press), incline-dumbbell-press (Incline Dumbbell Press), seated-dumbbell-shoulder-press (Seated Dumbbell Shoulder Press), single-arm-row (Single Arm Row), chest-supported-dumbbell-row (Chest Supported Dumbbell Row), incline-dumbbell-curl (Incline Dumbbell Curl), bulgarian-split-squat (Bulgarian Split Squat)
+
+Gantere, fără bancă:
+lateral-raises (Lateral Raises), dumbbell-curl (Dumbbell Curl), hammer-curl (Hammer Curl), overhead-tricep-extension (Overhead Tricep Extension), reverse-lunges-walking-lunges (Reverse Lunges / Walking Lunges)
+
+Bară:
+bench-press (Bench Press), romanian-deadlift (Romanian Deadlift), ez-bar-curl (EZ Bar Curl), skull-crushers (Skull Crushers)
+
+Fără greutate:
+plank (Plank), hollow-body-hold (Hollow Body Hold), tibialis-raises (Tibialis Raises); cu bară de tracțiuni sau paralele: dips (Dips), chin-ups (Chin-Ups), hanging-leg-raise (Hanging Leg Raise); cu bancă: copenhagen-plank (Copenhagen Plank)
+
+Pentru un exercițiu nou, id-ul este numele în engleză, cu litere mici și cratime: "Seated Cable Row" devine "seated-cable-row".
+
+
+=== LISTA DE VERIFICARE PENTRU PASUL 4 ===
+
+- JSON valid: ghilimele drepte, fără comentarii, fără virgulă după ultimul element, fără text în afara blocului.
+- Toate câmpurile din model există, cu aceleași nume. Nicio valoare în afara celor permise.
+- Numărul de zile este egal cu daysPerWeek, iar timpul calculat pentru fiecare zi nu trece de minutesPerWorkout.
+- Fiecare exerciseId și fiecare swap este fie în lista mea, fie are o fișă scrisă la pasul 3. Niciun swap nu repetă un exercițiu din aceeași zi.
+- Niciun cuvânt interzis în texte și nicio promisiune de rezultate.
+- Fiecare link din "sources" duce la o pagină pe care ai deschis-o cu adevărat.
+
+Începe cu pasul 1.

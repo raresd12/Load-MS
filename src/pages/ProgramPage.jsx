@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useMemo, useRef, useState } from "react";
 import {
   Archive,
   ChevronDown,
@@ -6,9 +6,9 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import AiProgramImportAssistant from "../components/AiProgramImportAssistant.jsx";
 import ProgramCard, { formatProgramDate } from "../components/program/ProgramCard.jsx";
 import ProgramStudio from "../components/ProgramStudio.jsx";
+import { isAiOffered } from "../lib/aiFeature.js";
 import { getProgramFileRejection, PROGRAM_FILE_DOCUMENT_HINT } from "../lib/importAssistant.js";
 import { createBlankProgramDraft, draftFromProgram, draftFromShare } from "../lib/programDraft.js";
 import {
@@ -18,6 +18,9 @@ import {
   validateProgramShareStrict,
 } from "../lib/programStorage.js";
 import { resolveStudioModeForDraft } from "../lib/programStudio.js";
+
+// Loaded only on a device where the AI features are shown (aiFeature.js).
+const AiProgramImportAssistant = lazy(() => import("../components/AiProgramImportAssistant.jsx"));
 
 export default function ProgramPage({
   programs,
@@ -49,6 +52,7 @@ export default function ProgramPage({
   // Phase H2: a validated share waiting for "Review in Studio" / "Import as is".
   const [pendingImport, setPendingImport] = useState(null);
   const [draftsRevision, setDraftsRevision] = useState(0);
+  const [showAiAssistant] = useState(() => isAiOffered());
   // Stored (autosaved) drafts the user can resume; re-read when the studio
   // closes or a draft is discarded.
   const storedDrafts = useMemo(() => (studio ? [] : listStoredDrafts()), [studio, programs, draftsRevision]);
@@ -78,7 +82,7 @@ export default function ProgramPage({
 
     // Program files are the JSON shares this app exports. A document or an
     // image (a .docx dropped here) is never read: it belongs to the assistant.
-    const rejection = getProgramFileRejection(file.name, file.type);
+    const rejection = getProgramFileRejection(file.name, file.type, { offerAssistant: showAiAssistant });
 
     if (rejection) {
       setImportError(rejection);
@@ -92,7 +96,11 @@ export default function ProgramPage({
       try {
         share = JSON.parse(String(reader.result));
       } catch {
-        setImportError(`That file is not valid JSON. Program files are the .json files exported by this app. ${PROGRAM_FILE_DOCUMENT_HINT}.`);
+        setImportError(
+          `This file could not be read as a program. Program files are the .json files exported by this app.${
+            showAiAssistant ? ` ${PROGRAM_FILE_DOCUMENT_HINT}.` : ""
+          }`,
+        );
         return;
       }
 
@@ -478,10 +486,14 @@ export default function ProgramPage({
         )}
       </section>
 
-      <AiProgramImportAssistant
-        onSaveProgramDraft={onSaveStudioDraft}
-        onReviewDraft={(draft, review) => onOpenStudio({ draft, mode: "review", review })}
-      />
+      {showAiAssistant && (
+        <Suspense fallback={null}>
+          <AiProgramImportAssistant
+            onSaveProgramDraft={onSaveStudioDraft}
+            onReviewDraft={(draft, review) => onOpenStudio({ draft, mode: "review", review })}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

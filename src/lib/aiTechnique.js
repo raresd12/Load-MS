@@ -61,7 +61,7 @@ export const TECHNIQUE_STYLE_RULES = Object.freeze([
 ]);
 
 const LANGUAGE_RULES = {
-  ro: "Write every bullet in Romanian, the way the existing Library entries are written: plain gym Romanian that keeps the usual English gym terms (lats, upper back, dead hang, core, rep) instead of translating them. mainCue is one short sentence in English, like the existing entries.",
+  ro: "Write every bullet in Romanian: plain gym Romanian that keeps the usual English gym terms (lats, upper back, dead hang, core, rep) instead of translating them. mainCue is one short sentence in English.",
   en: "Write every field in English.",
 };
 
@@ -114,12 +114,12 @@ function bulletsToText(bullets) {
 function resolveLanguage(language) {
   const code = cleanLine(language, 40).toLowerCase();
 
-  if (!code || code === "ro" || code.startsWith("ro-") || code === "romanian" || code === "română" || code === "romana") {
-    return "ro";
+  if (!code || code === "en" || code.startsWith("en-") || code === "english") {
+    return "en";
   }
 
-  if (code === "en" || code.startsWith("en-") || code === "english") {
-    return "en";
+  if (code === "ro" || code.startsWith("ro-") || code === "romanian" || code === "română" || code === "romana") {
+    return "ro";
   }
 
   return "";
@@ -152,7 +152,7 @@ export const AI_TECHNIQUE_RESPONSE_SCHEMA = {
  * the exercises travel in their own data block (buildTechniqueDraftRequest).
  */
 export function buildTechniqueDraftPrompt(language) {
-  const languageCode = resolveLanguage(language) || "ro";
+  const languageCode = resolveLanguage(language) || "en";
 
   return [
     "You write short technique notes for the exercise library of the RPE Tracker app. For each exercise you receive, describe how it is performed so that the user can review your text as a DRAFT before anything is saved.",
@@ -542,8 +542,8 @@ function cleanUncertainty(value) {
  *     uncertainty: string[], model }
  *   { ok: false, error }
  * `exercises`: [{ id, name, equipment, category, mainMuscles }], 1 to 5 new
- * local entries of a program draft. `language`: "ro" (default, the language
- * of the seeded Library) or "en". setup, whatYouShouldFeel, whyItsThere,
+ * local entries of a program draft. `language`: "en" (default, the language
+ * of the built-in Library, decision V1-L1) or "ro". setup, whatYouShouldFeel, whyItsThere,
  * progressionRegression and safetyNotes are text with one "- bullet" per
  * line; the three list fields are bullets without the hyphen.
  * One Gemini request (same key, models, timeout, fallback and error mapping

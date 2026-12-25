@@ -11,15 +11,34 @@ import { gzipSync } from "node:zlib";
 
 export const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-/** Runs `vite build --outDir <outDir>`; returns the child's exit status. */
+const BUILD_LOCK_MESSAGE = "Found another Vite build process";
+const BUILD_LOCK_WAIT_MS = 90 * 1000;
+
+/**
+ * Runs `vite build --outDir <outDir>`; returns the child's exit status.
+ * Vite 8.4 allows one build per project at a time, so a build started while
+ * another one runs waits for its turn instead of failing.
+ */
 export function runViteBuild(outDir, extraArgs = []) {
   const vite = path.join(projectRoot, "node_modules", "vite", "bin", "vite.js");
-  const build = spawnSync(process.execPath, [vite, "build", "--outDir", outDir, ...extraArgs], {
-    cwd: projectRoot,
-    stdio: "inherit",
-  });
+  const deadline = Date.now() + BUILD_LOCK_WAIT_MS;
 
-  return build.status ?? 1;
+  for (;;) {
+    const build = spawnSync(process.execPath, [vite, "build", "--outDir", outDir, ...extraArgs], {
+      cwd: projectRoot,
+      stdio: ["ignore", "inherit", "pipe"],
+      encoding: "utf8",
+    });
+    const errorText = build.stderr ?? "";
+
+    if (build.status !== 0 && errorText.includes(BUILD_LOCK_MESSAGE) && Date.now() < deadline) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+      continue;
+    }
+
+    process.stderr.write(errorText);
+    return build.status ?? 1;
+  }
 }
 
 export function collectBundleReport(dir) {

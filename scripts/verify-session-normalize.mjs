@@ -216,6 +216,7 @@ assert.equal(getPlanExercise(null, "pe-bench"), undefined);
         ],
       },
       "pe-removed": { notes: "gone", painFlag: false, sets: [{ reps: 1, weight: 1, rpe: 1 }] },
+      "pe-removed-blank": { notes: " ", painFlag: false, sets: [{ reps: "", weight: "", rpe: "" }] },
     },
     sessionRpe: 8,
     sessionNotes: "ok",
@@ -228,7 +229,8 @@ assert.equal(getPlanExercise(null, "pe-bench"), undefined);
   assert.deepEqual(merged.exercises["pe-bench"].sets[2], { reps: "", weight: "", rpe: "" });
   assert.equal(merged.exercises["pe-bench"].notes, " felt heavy ", "notes are kept as typed");
   assert.equal(merged.exercises["pe-bench"].painFlag, true);
-  assert.equal("pe-removed" in merged.exercises, false, "an exercise no longer in the day is dropped");
+  assert.deepEqual(merged.exercises["pe-removed"], saved.exercises["pe-removed"], "a logged exercise that left the day is kept as typed");
+  assert.equal("pe-removed-blank" in merged.exercises, false, "a blank one is dropped");
   assert.equal(merged.sessionRpe, 8);
   assert.equal(merged.sessionNotes, "ok");
   assert.deepEqual(merged.recoveryActivities, { Walk: true });

@@ -1,9 +1,11 @@
 import { Component } from "react";
+import { downloadBackupFile } from "../lib/backupFile.js";
 
 export default class ErrorBoundary extends Component {
   constructor(props) {
     super(props);
-    this.state = { hasError: false, error: null };
+    this.state = { hasError: false, error: null, copyMessage: "" };
+    this.saveCopy = this.saveCopy.bind(this);
   }
 
   static getDerivedStateFromError(error) {
@@ -13,6 +15,13 @@ export default class ErrorBoundary extends Component {
 
   componentDidCatch(error, errorInfo) {
     console.error("[RPE Tracker] Uncaught render error:", error, errorInfo);
+  }
+
+  // When reloading does not help, Settings cannot be reached: the workouts can
+  // still be taken out from here.
+  saveCopy() {
+    const result = downloadBackupFile();
+    this.setState({ copyMessage: result.ok ? "Copy saved. Keep the file somewhere safe." : result.error });
   }
 
   render() {
@@ -28,8 +37,8 @@ export default class ErrorBoundary extends Component {
           </p>
           <h1 className="mt-2 text-[22px] font-semibold text-text-1">The app hit an error</h1>
           <p className="mt-3 text-sm leading-6 text-text-2">
-            Your training data is safe - it lives in this browser&apos;s storage and is not
-            affected by this crash. Reloading usually fixes it.
+            Reloading usually fixes it. Your workouts are saved on this device, and you can
+            save a copy of them first.
           </p>
           <button
             type="button"
@@ -38,6 +47,14 @@ export default class ErrorBoundary extends Component {
           >
             Reload App
           </button>
+          <button type="button" onClick={this.saveCopy} className="btn btn-secondary mt-2 w-full">
+            Save a copy
+          </button>
+          {this.state.copyMessage && (
+            <p role="status" className="mt-2 text-sm font-medium text-text-1">
+              {this.state.copyMessage}
+            </p>
+          )}
           <details className="card-inset mt-4 px-3 py-2">
             <summary className="cursor-pointer text-xs font-medium text-text-2">
               Technical details
