@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { compactSessions, expandSessions, SHORT_SETS_FIELD } from "./sessionCodec.js";
 
 export const STORAGE_KEYS = {
   sessions: "rpe-tracker.sessions.v1",
@@ -27,11 +28,133 @@ export const STORAGE_KEYS = {
   syncConflicts: "rpe-tracker.sync-conflicts.v1",
 };
 
+// What each key holds: a list of records, a map keyed by an id, or one value.
+// repository.js builds its collections from this table and a backup is checked
+// against it before a restore. `label` names the data in messages to people.
+const STORAGE_KEY_SHAPES = Object.freeze({
+  sessions: { kind: "list", label: "workouts" },
+  nextPlans: { kind: "map", label: "next workouts" },
+  setupCues: { kind: "map", label: "setup notes" },
+  readinessByDate: { kind: "map", label: "daily check-ins" },
+  workoutDrafts: { kind: "map", label: "unfinished workouts" },
+  appUiState: { kind: "value", label: "screen settings" },
+  programStorageMeta: { kind: "value", label: "program settings" },
+  programs: { kind: "list", label: "programs" },
+  activeProgramId: { kind: "value", label: "current program" },
+  programDays: { kind: "list", label: "program days" },
+  programSections: { kind: "list", label: "program sections" },
+  exerciseLibrary: { kind: "list", label: "exercise library" },
+  programExercises: { kind: "list", label: "program exercises" },
+  baselines: { kind: "list", label: "starting weights" },
+  programStates: { kind: "list", label: "program progress" },
+  programProgressions: { kind: "list", label: "weight suggestions" },
+  programDrafts: { kind: "list", label: "program drafts" },
+  programOverrides: { kind: "list", label: "changes you made to exercises" },
+  syncConflicts: { kind: "list", label: "kept versions" },
+});
+
+/** "list" | "map" | "value" for a STORAGE_KEYS name, or null. */
+export function getStorageKeyKind(name) {
+  return Object.prototype.hasOwnProperty.call(STORAGE_KEY_SHAPES, name) ? STORAGE_KEY_SHAPES[name].kind : null;
+}
+
 export const BACKUP_SCHEMA_VERSION = 1;
 export const BACKUP_APP_ID = "rpe-workout-tracker";
 
 export function getTrackedStorageKeys() {
   return Object.values(STORAGE_KEYS);
+}
+
+// ---------------------------------------------------------------------------
+// The stored form of a key's value. Only the sessions differ: they are kept
+// without the set list that sessionCodec.js can rebuild exactly. Every reader
+// and writer of this file goes through these two, so nothing outside it sees
+// the short form. The codec must never cost a read or a save: if it throws,
+// the value is used as it is.
+//
+// While the device is signed in to the sync, sessions are stored in full: an
+// older version of the app in another tab syncs what it reads, and would
+// upload every short session as an edit. Only when they do not fit any more
+// are they stored short there too. This can go once no version from before the
+// short form is in use.
+// ---------------------------------------------------------------------------
+
+function convertSessions(key, value, convert) {
+  if (key !== STORAGE_KEYS.sessions) {
+    return value;
+  }
+
+  try {
+    return convert(value);
+  } catch (error) {
+    warnStorageError("Could not convert the stored workouts; using them as they are.", error);
+    return value;
+  }
+}
+
+function isSignedInToSync() {
+  try {
+    return Boolean(window.localStorage.getItem(SECRET_STORAGE_KEYS.syncToken));
+  } catch {
+    return false;
+  }
+}
+
+/** `form`: "short", "full", or by default what this device uses. */
+function toStoredValue(key, value, form) {
+  if (key !== STORAGE_KEYS.sessions) {
+    return value;
+  }
+
+  const isShort = form ? form === "short" : !isSignedInToSync();
+  return convertSessions(key, value, isShort ? compactSessions : expandSessions);
+}
+
+function fromStoredValue(key, value) {
+  return convertSessions(key, value, expandSessions);
+}
+
+// ---------------------------------------------------------------------------
+// The size of a stored text. Safari (and every browser on an iPhone) keeps a
+// text with one byte per character only while all of them are Latin-1; one
+// dash, curly quote or "\u0103" makes the whole text count double. Such
+// characters are therefore written as \uXXXX, which JSON reads back as the
+// same value.
+// ---------------------------------------------------------------------------
+
+const WIDE_CHARACTER = /[\u0100-\uffff]/;
+const WIDE_CHARACTERS = /[\u0100-\uffff]/g;
+const ESCAPE_EXTRA_CHARACTERS = 5;
+// A text mostly in another alphabet stays as it is: escaping it would cost
+// the browsers that count characters more than this share.
+const MAX_ESCAPE_GROWTH = 0.25;
+
+/** JSON text without characters outside Latin-1 when that costs little. */
+function toNarrowText(text) {
+  const wideCount = WIDE_CHARACTER.test(text) ? text.match(WIDE_CHARACTERS).length : 0;
+
+  if (
+    !wideCount ||
+    wideCount * ESCAPE_EXTRA_CHARACTERS > text.length * MAX_ESCAPE_GROWTH ||
+    typeof TextEncoder !== "function" ||
+    typeof TextDecoder !== "function"
+  ) {
+    return text;
+  }
+
+  const escaped = text.replace(
+    WIDE_CHARACTERS,
+    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+
+  // Safari keeps the result of replace() as a two-byte text; decoding it
+  // again makes a new one-byte text.
+  return new TextDecoder().decode(new TextEncoder().encode(escaped));
+}
+
+/** Characters a text takes from the storage limit, counted as Safari does. */
+function getStoredTextSize(text) {
+  return text.length * (WIDE_CHARACTER.test(text) ? 2 : 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -361,7 +484,7 @@ export function readStorageResult(key, fallbackValue) {
 
   try {
     return {
-      value: JSON.parse(stored),
+      value: fromStoredValue(key, JSON.parse(stored)),
       ok: true,
       error: null,
       code: null,
@@ -553,9 +676,26 @@ export function readStorage(key, fallbackValue) {
   return readStorageResult(key, fallbackValue).value;
 }
 
-function serializeStorageValue(value) {
+/**
+ * The stored text of a key, or null when it is absent or unreadable. For a
+ * reader that keeps what it parsed and only needs to know that nothing
+ * changed; the value itself comes from readStorage.
+ */
+export function readStorageText(key) {
+  if (typeof window === "undefined") {
+    return null;
+  }
+
   try {
-    const serialized = JSON.stringify(value);
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function serializeStorageValue(value, key = null, form = null) {
+  try {
+    const serialized = JSON.stringify(toStoredValue(key, value, form));
 
     // JSON.stringify(undefined) (and functions/symbols) returns undefined
     // without throwing; localStorage would store the literal string
@@ -566,11 +706,93 @@ function serializeStorageValue(value) {
       return { ok: false, error: message, code: STORAGE_ERROR_CODES.serialize };
     }
 
-    return { ok: true, serialized };
+    return { ok: true, serialized: toNarrowText(serialized) };
   } catch (error) {
     const message = getStorageErrorMessage(error, "Could not prepare app data for local storage.");
     warnStorageError(message, error);
     return { ok: false, error: message, code: STORAGE_ERROR_CODES.serialize };
+  }
+}
+
+// key -> the last text that is known to be as short as it gets, so a full
+// storage is not worked through again at every failed write.
+const shortestTextByKey = new Map();
+
+/** The shortest text for a value; `serialized` (the usual one) when it is that already. */
+function getShortestText(key, value, serialized) {
+  if (key !== STORAGE_KEYS.sessions) {
+    return serialized;
+  }
+
+  const short = serializeStorageValue(value, key, "short");
+  const shortest =
+    short.ok && getStoredTextSize(short.serialized) < getStoredTextSize(serialized) ? short.serialized : serialized;
+
+  shortestTextByKey.set(key, shortest);
+  return shortest;
+}
+
+/** { size, text }: the smallest size of what `key` holds, and the text when it is smaller than `raw`. */
+function findSmallerText(key, raw) {
+  const rawSize = getStoredTextSize(raw);
+
+  if (shortestTextByKey.get(key) === raw) {
+    return { size: rawSize, text: null };
+  }
+
+  let text = null;
+
+  try {
+    const shortest = serializeStorageValue(JSON.parse(raw), key, "short");
+    text = shortest.ok && getStoredTextSize(shortest.serialized) < rawSize ? shortest.serialized : null;
+  } catch {
+    // Unreadable text stays exactly as it is.
+  }
+
+  if (text === null) {
+    shortestTextByKey.set(key, raw);
+    return { size: rawSize, text };
+  }
+
+  return { size: getStoredTextSize(text), text };
+}
+
+/**
+ * Storage is full: rewrites the tracked keys whose data fits in a shorter
+ * text (workouts saved by an older version, or in full on a signed-in
+ * device). The data stays the same. Returns true when something got smaller.
+ */
+function makeRoomInStorage() {
+  let madeRoom = false;
+
+  getTrackedStorageKeys().forEach((key) => {
+    try {
+      const raw = window.localStorage.getItem(key);
+      const text = raw ? findSmallerText(key, raw).text : null;
+
+      if (text !== null) {
+        window.localStorage.setItem(key, text);
+        shortestTextByKey.set(key, text);
+        madeRoom = true;
+      }
+    } catch (error) {
+      warnStorageError(`Could not store ${key} in its shorter form.`, error);
+    }
+  });
+
+  return madeRoom;
+}
+
+/** setItem that makes room and tries once more when storage is full. */
+function setItemMakingRoom(key, text) {
+  try {
+    window.localStorage.setItem(key, text);
+  } catch (error) {
+    if (!isQuotaError(error) || !makeRoomInStorage()) {
+      throw error;
+    }
+
+    window.localStorage.setItem(key, text);
   }
 }
 
@@ -619,7 +841,7 @@ export function writeStorage(key, value, options = {}) {
     };
   }
 
-  const serialized = serializeStorageValue(value);
+  const serialized = serializeStorageValue(value, key);
 
   if (!serialized.ok) {
     recordWriteFailure(key, serialized.error, serialized.code);
@@ -634,7 +856,24 @@ export function writeStorage(key, value, options = {}) {
   }
 
   try {
-    window.localStorage.setItem(key, serialized.serialized);
+    try {
+      window.localStorage.setItem(key, serialized.serialized);
+    } catch (error) {
+      if (!isQuotaError(error)) {
+        throw error;
+      }
+
+      // Room first: getShortestText remembers the new text of this key.
+      const hasMoreRoom = makeRoomInStorage();
+      const shortest = getShortestText(key, value, serialized.serialized);
+
+      if (!hasMoreRoom && shortest === serialized.serialized) {
+        throw error;
+      }
+
+      window.localStorage.setItem(key, shortest);
+    }
+
     clearWriteIssues(key);
 
     if (inspected.corrupt) {
@@ -674,22 +913,45 @@ function snapshotRawStorageValues(keys) {
 }
 
 function restoreRawStorageValues(snapshot) {
-  let restored = true;
+  let pending = snapshot;
+  let attempts = pending.length;
 
-  snapshot.forEach(([key, value]) => {
-    try {
-      if (value === null) {
-        window.localStorage.removeItem(key);
-      } else {
-        window.localStorage.setItem(key, value);
+  // In a full storage a key may fit back only after another one is small
+  // again, so what failed is tried again while that helps.
+  while (pending.length && attempts > 0) {
+    const failed = [];
+
+    pending.forEach(([key, value]) => {
+      try {
+        if (value === null) {
+          window.localStorage.removeItem(key);
+        } else {
+          window.localStorage.setItem(key, value);
+        }
+      } catch (error) {
+        failed.push([key, value]);
+        warnStorageError(`Could not restore ${key} after a failed batch write.`, error);
       }
-    } catch (error) {
-      restored = false;
-      warnStorageError(`Could not restore ${key} after a failed batch write.`, error);
-    }
-  });
+    });
 
-  return restored;
+    attempts = failed.length < pending.length ? failed.length : 0;
+    pending = failed;
+  }
+
+  return pending.length === 0;
+}
+
+/** Writes [key, text] pairs in order; on a failure puts `snapshot` back. null or { key, error, rolledBack }. */
+function writeRawStorageValues(rawEntries, snapshot) {
+  for (const [key, text] of rawEntries) {
+    try {
+      window.localStorage.setItem(key, text);
+    } catch (error) {
+      return { key, error, rolledBack: restoreRawStorageValues(snapshot) };
+    }
+  }
+
+  return null;
 }
 
 /**
@@ -740,7 +1002,7 @@ export function writeStorageBatch(entries, options = {}) {
       };
     }
 
-    const serialized = serializeStorageValue(entry.value);
+    const serialized = serializeStorageValue(entry.value, key);
 
     if (!serialized.ok) {
       recordWriteFailure(key, serialized.error, serialized.code);
@@ -793,34 +1055,43 @@ export function writeStorageBatch(entries, options = {}) {
     };
   }
 
-  const writtenKeys = [];
+  let failure = writeRawStorageValues(serializedEntries, snapshotResult.snapshot);
 
-  for (const [key, serialized] of serializedEntries) {
-    try {
-      window.localStorage.setItem(key, serialized);
-      writtenKeys.push(key);
-    } catch (error) {
-      const code = getStorageErrorCode(error);
-      const rolledBack = restoreRawStorageValues(snapshotResult.snapshot);
-      const message = getStorageErrorMessage(
-        error,
-        rolledBack
-          ? `Could not save ${key} to local storage. Previous data was kept.`
-          : `Could not save ${key} to local storage and earlier writes could not be fully undone.`,
-      );
+  if (failure?.rolledBack && isQuotaError(failure.error)) {
+    // Room first: getShortestText remembers the new text of a key.
+    const hasMoreRoom = makeRoomInStorage();
+    const shortestEntries = serializedEntries.map(([key, text], index) => [
+      key,
+      getShortestText(key, list[index].value, text),
+    ]);
 
-      warnStorageError(message, error);
-      recordWriteFailure(key, message, code);
-
-      return { ok: false, error: message, code, failedKey: key, rolledBack };
+    if (hasMoreRoom || shortestEntries.some(([, text], index) => text !== serializedEntries[index][1])) {
+      const nextSnapshot = snapshotRawStorageValues(uniqueKeys);
+      failure = nextSnapshot.ok ? writeRawStorageValues(shortestEntries, nextSnapshot.snapshot) : failure;
     }
+  }
+
+  if (failure) {
+    const { key, error, rolledBack } = failure;
+    const code = getStorageErrorCode(error);
+    const message = getStorageErrorMessage(
+      error,
+      rolledBack
+        ? `Could not save ${key} to local storage. Previous data was kept.`
+        : `Could not save ${key} to local storage and earlier writes could not be fully undone.`,
+    );
+
+    warnStorageError(message, error);
+    recordWriteFailure(key, message, code);
+
+    return { ok: false, error: message, code, failedKey: key, rolledBack };
   }
 
   uniqueKeys.forEach((key) => clearWriteIssues(key));
   corruptKeys.forEach((key) => clearReadCorruptIssue(key));
   notifyStorageWriteSubscribers(uniqueKeys, getBatchWriteReason(options));
 
-  return { ok: true, writtenKeys };
+  return { ok: true, writtenKeys: serializedEntries.map(([key]) => key) };
 }
 
 /**
@@ -848,7 +1119,7 @@ function readRawStorageValue(key) {
   }
 
   try {
-    return { value: JSON.parse(stored), corrupt: false };
+    return { value: fromStoredValue(key, JSON.parse(stored)), corrupt: false };
   } catch {
     return { value: stored, corrupt: true };
   }
@@ -859,6 +1130,8 @@ function readRawStorageValue(key) {
  * JSON is exported as its raw text and listed in `corruptKeys`, so a restore
  * writes the same raw text back (and the corrupt-read warning is raised again)
  * instead of turning it into a valid JSON string that reads as healthy data.
+ * Sessions are exported in full (never in their short stored form), so any
+ * older version of the app can restore the file.
  */
 export function createLocalBackup() {
   const storageKeys = getTrackedStorageKeys();
@@ -897,13 +1170,79 @@ function getBackupCorruptKeys(backup) {
   );
 }
 
+const storageNameByKey = new Map(Object.entries(STORAGE_KEYS).map(([name, key]) => [key, name]));
+
+function getStorageKeyShape(key) {
+  return STORAGE_KEY_SHAPES[storageNameByKey.get(key)] ?? null;
+}
+
+/**
+ * The raw text of a key that was unreadable when the backup was made, or null
+ * when its value is ordinary data. Exports made before `corruptKeys` existed
+ * carry the same text without naming the key: text that is not JSON can never
+ * be a list or a map.
+ */
+function getBackupRawText(key, value, corruptKeys) {
+  if (typeof value !== "string" || (value !== "" && !isUnparsableStorageText(value))) {
+    return null;
+  }
+
+  return corruptKeys.has(key) || getStorageKeyShape(key)?.kind !== "value" ? value : null;
+}
+
+/** null counts as "nothing stored": it is what an empty key means. */
+function hasStorageKeyShape(key, value) {
+  if (value === null) {
+    return true;
+  }
+
+  switch (getStorageKeyShape(key)?.kind) {
+    case "list":
+      return Array.isArray(value);
+    case "map":
+      return typeof value === "object" && !Array.isArray(value);
+    default:
+      return value !== undefined && !Array.isArray(value);
+  }
+}
+
+const NOTHING_CHANGED = "Nothing on this device was changed.";
+
+/** True when the device holds saved workouts it can read. */
+function hasReadableWorkouts() {
+  const stored = readRawStorageValue(STORAGE_KEYS.sessions);
+
+  return Boolean(stored) && !stored.corrupt && Array.isArray(stored.value) && stored.value.length > 0;
+}
+
+/**
+ * Checks a backup before anything is touched. Returns { valid: true,
+ * recognizedKeys, ignoredKeys } or { valid: false, error }. Refused: another
+ * app's file, a file from a newer version of the app (its data may mean
+ * something this version does not know), a file in which a key does not hold
+ * the kind of data it should, and a file whose workouts were unreadable when
+ * it was made while this device has workouts it can read.
+ */
 export function validateLocalBackup(backup) {
   if (!backup || typeof backup !== "object") {
     return { valid: false, error: "Backup file is not a valid JSON object." };
   }
 
   if (backup.app !== BACKUP_APP_ID) {
-    return { valid: false, error: "This file is not an RPE Tracker backup." };
+    return { valid: false, error: "This file is not a Load MS backup." };
+  }
+
+  const schemaVersion = backup.schemaVersion ?? BACKUP_SCHEMA_VERSION;
+
+  if (Number(schemaVersion) > BACKUP_SCHEMA_VERSION) {
+    return {
+      valid: false,
+      error: `This backup was made by a newer version of the app. Close the app, open it again to update it, then try once more. ${NOTHING_CHANGED}`,
+    };
+  }
+
+  if (schemaVersion !== BACKUP_SCHEMA_VERSION) {
+    return { valid: false, error: `This backup file looks damaged. ${NOTHING_CHANGED}` };
   }
 
   if (!backup.data || typeof backup.data !== "object" || Array.isArray(backup.data)) {
@@ -915,7 +1254,31 @@ export function validateLocalBackup(backup) {
   const recognizedKeys = backupKeys.filter((key) => trackedKeys.has(key));
 
   if (!recognizedKeys.length) {
-    return { valid: false, error: "Backup file does not contain recognized RPE Tracker data." };
+    return { valid: false, error: "This backup file holds no Load MS data." };
+  }
+
+  const corruptKeys = getBackupCorruptKeys(backup);
+  const damaged = recognizedKeys.filter(
+    (key) => getBackupRawText(key, backup.data[key], corruptKeys) === null && !hasStorageKeyShape(key, backup.data[key]),
+  );
+
+  if (damaged.length) {
+    const labels = damaged.map((key) => getStorageKeyShape(key)?.label ?? key).join(", ");
+
+    return {
+      valid: false,
+      error: `This backup file looks damaged: this part cannot be read: ${labels}. ${NOTHING_CHANGED} Try another backup file.`,
+    };
+  }
+
+  if (
+    getBackupRawText(STORAGE_KEYS.sessions, backup.data[STORAGE_KEYS.sessions], corruptKeys) !== null &&
+    hasReadableWorkouts()
+  ) {
+    return {
+      valid: false,
+      error: `The workouts in this backup file cannot be read, and restoring it would remove the workouts on this device. ${NOTHING_CHANGED} Try another backup file.`,
+    };
   }
 
   return {
@@ -986,14 +1349,23 @@ export function restoreLocalBackup(backup) {
   const serializedEntries = [];
 
   for (const key of validation.recognizedKeys) {
-    if (corruptKeys.has(key) && typeof backup.data[key] === "string") {
+    const value = backup.data[key];
+    const rawText = getBackupRawText(key, value, corruptKeys);
+
+    if (rawText !== null) {
       // Raw text of a key that was already unreadable when the backup was
       // made: written back verbatim so the next read flags it again (new-G).
-      serializedEntries.push([key, backup.data[key]]);
+      serializedEntries.push([key, rawText]);
       continue;
     }
 
-    const serialized = serializeStorageValue(backup.data[key]);
+    if (value === null) {
+      // Nothing was stored: the key stays absent, so readers get their
+      // fallback instead of a null list or map.
+      continue;
+    }
+
+    const serialized = serializeStorageValue(value, key);
 
     if (!serialized.ok) {
       return {
@@ -1005,6 +1377,17 @@ export function restoreLocalBackup(backup) {
     serializedEntries.push([key, serialized.serialized]);
   }
 
+  const replaceTrackedValues = (rawEntries) => {
+    trackedKeys.forEach((key) => {
+      window.localStorage.removeItem(key);
+    });
+
+    rawEntries.forEach(([key, text]) => {
+      window.localStorage.setItem(key, text);
+    });
+  };
+  let storedEntries = serializedEntries;
+
   const previousSnapshot = snapshotTrackedStorageValues(trackedKeys);
   // Decision H6-10: a restored device is unlinked before its data changes, so
   // even an interrupted restore makes the next sync show the link preview
@@ -1012,13 +1395,25 @@ export function restoreLocalBackup(backup) {
   const previousSyncMeta = unlinkSyncMeta();
 
   try {
-    trackedKeys.forEach((key) => {
-      window.localStorage.removeItem(key);
-    });
+    try {
+      replaceTrackedValues(storedEntries);
+    } catch (error) {
+      const shortestEntries = isQuotaError(error)
+        ? serializedEntries.map(([key, text]) => [
+            key,
+            getBackupRawText(key, backup.data[key], corruptKeys) === null
+              ? getShortestText(key, backup.data[key], text)
+              : text,
+          ])
+        : serializedEntries;
 
-    serializedEntries.forEach(([key, serialized]) => {
-      window.localStorage.setItem(key, serialized);
-    });
+      if (shortestEntries.every(([, text], index) => text === serializedEntries[index][1])) {
+        throw error;
+      }
+
+      storedEntries = shortestEntries;
+      replaceTrackedValues(storedEntries);
+    }
   } catch (error) {
     const rolledBack = rollbackTrackedStorageValues(previousSnapshot);
     restoreRawDeviceValue(DEVICE_STORAGE_KEYS.syncMeta, previousSyncMeta);
@@ -1042,7 +1437,7 @@ export function restoreLocalBackup(backup) {
   // or removed). Restoring what is already stored changes nothing and stays
   // silent.
   notifyStorageWriteSubscribers(
-    getChangedSnapshotKeys(previousSnapshot, new Map(serializedEntries)),
+    getChangedSnapshotKeys(previousSnapshot, new Map(storedEntries)),
     STORAGE_WRITE_REASONS.restore,
   );
 
@@ -1081,6 +1476,8 @@ export function resetLocalAppData() {
     // whose missing records look like deletes.
     window.localStorage.removeItem(SECRET_STORAGE_KEYS.syncToken);
     window.localStorage.removeItem(DEVICE_STORAGE_KEYS.syncMeta);
+    // The copies it counts from were of the data that goes now.
+    window.localStorage.removeItem(DEVICE_STORAGE_KEYS.backupReminder);
 
     trackedKeys.forEach((key) => {
       window.localStorage.removeItem(key);
@@ -1156,6 +1553,30 @@ export function readSecret(key) {
 }
 
 /**
+ * Before the sync token is stored: the sessions go back to their full form
+ * (see toStoredValue). Without the room for it they stay as they are.
+ */
+function storeSessionsInFull() {
+  const key = STORAGE_KEYS.sessions;
+
+  try {
+    const raw = window.localStorage.getItem(key);
+
+    if (!raw?.includes(`"${SHORT_SETS_FIELD}"`)) {
+      return;
+    }
+
+    const full = serializeStorageValue(JSON.parse(raw), key, "full");
+
+    if (full.ok) {
+      window.localStorage.setItem(key, full.serialized);
+    }
+  } catch (error) {
+    warnStorageError("Could not store the workouts in full; they stay in their short form.", error);
+  }
+}
+
+/**
  * Stores `value` as raw text; an empty value removes the key. Returns
  * { ok: true } or { ok: false, error, code } with the same quota handling and
  * codes as writeStorage, but records no storage issue and emits no write
@@ -1180,9 +1601,13 @@ export function writeSecret(key, value) {
 
   const text = value === null || value === undefined ? "" : String(value);
 
+  if (text && key === SECRET_STORAGE_KEYS.syncToken) {
+    storeSessionsInFull();
+  }
+
   try {
     if (text) {
-      window.localStorage.setItem(key, text);
+      setItemMakingRoom(key, text);
     } else {
       window.localStorage.removeItem(key);
     }
@@ -1206,8 +1631,8 @@ export function clearSecret(key) {
 // never in a backup or share, never a repository collection, never named by a
 // write notification, and a backup that carries one is ignored for it (a
 // restore only marks the sync meta unlinked, H6-10); resetLocalAppData
-// removes the sync meta. Unreadable JSON reads as the fallback: lost sync meta
-// means an unlinked device, never a mass delete.
+// removes the sync meta and the backup reminder. Unreadable JSON reads as the
+// fallback: lost sync meta means an unlinked device, never a mass delete.
 // ---------------------------------------------------------------------------
 
 export const DEVICE_STORAGE_KEYS = Object.freeze({
@@ -1215,6 +1640,9 @@ export const DEVICE_STORAGE_KEYS = Object.freeze({
   // The cross-tab sync lease `{ owner, expiresAt }` where navigator.locks is
   // missing (decision H6-18).
   syncLease: "rpe-tracker.sync-lease.v1",
+  // { lastBackupAt, dismissedAt } of the "save a copy" reminder
+  // (storageHealth.js): when this device last saved a copy or was asked.
+  backupReminder: "rpe-tracker.backup-reminder.v1",
 });
 
 export function getDeviceStorageKeys() {
@@ -1274,7 +1702,7 @@ export function writeDeviceValue(key, value) {
   }
 
   try {
-    window.localStorage.setItem(key, serialized.serialized);
+    setItemMakingRoom(key, serialized.serialized);
     return { ok: true };
   } catch (error) {
     const code = getStorageErrorCode(error);
@@ -1359,6 +1787,36 @@ function restoreRawDeviceValue(key, raw) {
     }
   } catch (error) {
     warnStorageError(`Could not put ${key} back after a failed restore.`, error);
+  }
+}
+
+const APP_KEY_PREFIX = "rpe-tracker.";
+
+/**
+ * Characters (keys and values) in local storage: { app, total }, `total` with
+ * the keys of anything else on the same address, which shares the limit. null
+ * when storage cannot be read. A text that Safari stores with two bytes per
+ * character counts double. `shortest` counts every tracked key as short as
+ * the app can store it (slower), because it does that when space runs out.
+ */
+export function measureStorageCharacters({ shortest = false } = {}) {
+  try {
+    const storage = window.localStorage;
+    let app = 0;
+    let total = 0;
+    const trackedKeys = new Set(shortest ? getTrackedStorageKeys() : []);
+
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index);
+      const raw = storage.getItem(key) ?? "";
+      const size = key.length + (raw && trackedKeys.has(key) ? findSmallerText(key, raw).size : getStoredTextSize(raw));
+      total += size;
+      app += key.startsWith(APP_KEY_PREFIX) ? size : 0;
+    }
+
+    return { app, total };
+  } catch {
+    return null;
   }
 }
 

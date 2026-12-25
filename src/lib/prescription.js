@@ -18,9 +18,16 @@
 // level's factor (rounded to the equipment step) and takes one set off
 // accessory exercises AFTER the sources were resolved; the stored sources
 // keep their base values, so the scaling never compounds.
+//
+// Coming back after a break works the same way: when the exercise was last
+// performed more than 21 days ago the resolved weight is limited by the last
+// working weight (see resolveComeback), and nothing stored changes. Which one
+// wins: a weight the athlete typed and a hold are the athlete's own decision,
+// and a deload is already a lighter week, so on top of it the load would be
+// cut twice. In those cases there is no comeback.
 import { applyDeloadToPrescription } from "./deload.js";
 import { describeOverride, getOverridePrescriptionFields, isOverrideActive } from "./overrides.js";
-import { isDeloadActive } from "./progression.js";
+import { buildExerciseProfile, isDeloadActive, roundLoadForProfile } from "./progression.js";
 
 export const PRESCRIPTION_SOURCES = Object.freeze({
   override: "override",
@@ -235,6 +242,113 @@ function describeSource(source, { progression, planExercise, planStatus, overrid
   }
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+export const COMEBACK_AFTER_DAYS = 21;
+// Longest break first; `factor` applies to the last working weight. 1 = no
+// more than last time.
+export const COMEBACK_STEPS = Object.freeze([
+  Object.freeze({ overDays: 84, factor: 0.8 }),
+  Object.freeze({ overDays: 42, factor: 0.9 }),
+  Object.freeze({ overDays: COMEBACK_AFTER_DAYS, factor: 1 }),
+]);
+const EMPTY_BARBELL_KG = 20;
+
+function toTime(value) {
+  const time = value === null || value === undefined || value === "" ? NaN : new Date(value).getTime();
+  return Number.isFinite(time) ? time : null;
+}
+
+// The lightest load the equipment can make: one step, or the empty bar for a
+// barbell exercise that was done with at least that.
+function getSmallestLoad(profile, lastWeight) {
+  const isStandardBar = profile.equipmentClass === "barbell" && !/\b(?:ez|trap|hex)\b/.test(profile.equipment);
+
+  if (isStandardBar && lastWeight >= EMPTY_BARBELL_KG) {
+    return EMPTY_BARBELL_KG;
+  }
+
+  return roundLoadForProfile(profile, 1e-6, "ceil") ?? 0;
+}
+
+function getLighterWeight(profile, lastWeight, factor) {
+  // The epsilon keeps 60.000000001 - style noise from dropping a whole step.
+  const rounded = roundLoadForProfile(profile, lastWeight * factor + 1e-9, "floor") ?? lastWeight;
+
+  return Math.min(lastWeight, Math.max(rounded, getSmallestLoad(profile, lastWeight)));
+}
+
+function describeComeback({ days, weeksAway, factor, weight, normalWeight, lastWeight }) {
+  const away = days > 365 ? "more than a year" : `${weeksAway} weeks`;
+
+  if (weight === "BW") {
+    return `It has been ${away}, so start without extra weight today.`;
+  }
+
+  if (factor < 1) {
+    return weight < lastWeight
+      ? `It has been ${away}, so start a little lighter today.`
+      : `It has been ${away}. This is already the lightest weight, so take it easy today.`;
+  }
+
+  return weight < lastWeight && weight === normalWeight
+    ? `It has been ${away}. Today's weight is already a little lighter.`
+    : `It has been ${away}, so start with your usual weight today.`;
+}
+
+/**
+ * The weight for the first session after a break, or null when nothing needs
+ * to change: up to 21 days away, bodyweight work, no known load, no dated
+ * log. Counted in whole days from `lastPerformance.performedAt` to `now`:
+ *   22-42 days  no more than the last working weight
+ *   43-84 days  90 % of it
+ *   over 84     80 % of it
+ * rounded down to the exercise's own weight step, never under the smallest
+ * load and never above `weight` (what the coach resolved). It always starts
+ * from the logged weight, so asking twice gives the same answer.
+ * Returns { weeksAway, factor, baseWeight, normalWeight, weight, message }:
+ * baseWeight = the last working weight, normalWeight = the weight without
+ * the break.
+ */
+export function resolveComeback({ weight, exercise, lastPerformance, now = new Date() } = {}) {
+  const performedAt = toTime(lastPerformance?.performedAt);
+  const reference = toTime(now);
+  const lastWeight = lastPerformance?.workingWeight;
+
+  if (
+    performedAt === null ||
+    reference === null ||
+    typeof lastWeight !== "number" ||
+    !Number.isFinite(lastWeight) ||
+    typeof weight !== "number" ||
+    !Number.isFinite(weight)
+  ) {
+    return null;
+  }
+
+  const days = Math.floor((reference - performedAt) / DAY_MS);
+  const factor = COMEBACK_STEPS.find((step) => days > step.overDays)?.factor ?? null;
+  const profile = buildExerciseProfile(exercise ?? {});
+
+  if (factor === null || profile.loadType === "bodyweight") {
+    return null;
+  }
+
+  const limit = factor === 1 ? lastWeight : getLighterWeight(profile, lastWeight, factor);
+  const limited = Math.min(weight, limit);
+  // A weighted bodyweight exercise last done without extra load.
+  const nextWeight = limited === 0 && weight > 0 && lastPerformance.isBodyweight ? "BW" : limited;
+  const weeksAway = Math.floor(days / 7);
+
+  return {
+    weeksAway,
+    factor,
+    baseWeight: lastWeight,
+    normalWeight: weight,
+    weight: nextWeight,
+    message: describeComeback({ days, weeksAway, factor, weight: nextWeight, normalWeight: weight, lastWeight }),
+  };
+}
+
 /**
  * resolvePrescription({ programExercise, progression, planExercise, baseline, planStatus })
  *
@@ -252,13 +366,19 @@ function describeSource(source, { progression, planExercise, planStatus, overrid
  *                  `programExercise.override` is used.
  * deload:          active ProgramState.deload (decision H5-7) or null; when
  *                  omitted `programExercise.deload` from the day view model.
+ * lastPerformance: getLastExercisePerformance (progression.js) of the exercise
+ *                  or null; without it there is no comeback after a break.
+ * now:             the time the break is measured to (default: the clock).
  *
  * Returns { sets, repsMin, repsMax, repsLabel, targetRPE, restSeconds, weight,
- *           source, sourceDetail, fieldSources, coach, override, deload }.
+ *           source, sourceDetail, fieldSources, coach, override, deload,
+ *           comeback }.
  * `override` is { mode, remainingSessions, untilDate, note, detail } or null;
  * `deload` is { level, factor, baseWeight, baseSets, setsReduced,
  * remainingSessions, detail } or null (the resolved weight / sets are then
  * the scaled values).
+ * `comeback` is { weeksAway, factor, baseWeight, normalWeight, message } or
+ * null; the resolved weight is then the one for the first session back.
  * `coach` carries the recommendation metadata (note, decision, confidence,
  * warnings, history, profile) from the same source order so Coach Details can
  * show it without a second resolver.
@@ -271,6 +391,8 @@ export function resolvePrescription({
   planStatus,
   override,
   deload,
+  lastPerformance = null,
+  now = new Date(),
 } = {}) {
   const overrideRecord = override === undefined ? programExercise?.override ?? null : override;
   const activeOverride = isOverrideActive(overrideRecord) ? overrideRecord : null;
@@ -392,12 +514,27 @@ export function resolvePrescription({
     resolved.sets = sets;
   }
 
+  const typedWeight =
+    fieldSources.weight === "override" ||
+    (fieldSources.weight === "plan" && (planStatus === "manual" || planExercise?.manuallyAdjusted === true));
+  let comebackInfo = null;
+
+  if (!activeDeload && activeOverride?.mode !== "hold" && !typedWeight) {
+    const comeback = resolveComeback({ weight: resolved.weight, exercise: programExercise, lastPerformance, now });
+
+    if (comeback) {
+      const { weight, ...info } = comeback;
+      comebackInfo = info;
+      resolved.weight = weight;
+    }
+  }
+
   const baseDetail = describeSource(source, { progression, planExercise, planStatus, override: activeOverride });
 
   return {
     ...resolved,
     source,
-    sourceDetail: deloadInfo ? `${baseDetail} ${deloadInfo.detail}` : baseDetail,
+    sourceDetail: [baseDetail, deloadInfo?.detail, comebackInfo?.message].filter(Boolean).join(" "),
     fieldSources,
     coach,
     override: activeOverride
@@ -410,6 +547,7 @@ export function resolvePrescription({
         }
       : null,
     deload: deloadInfo,
+    comeback: comebackInfo,
   };
 }
 

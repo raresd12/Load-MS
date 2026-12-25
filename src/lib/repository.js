@@ -1,4 +1,5 @@
 import {
+  getStorageKeyKind,
   getTrackedStorageKeys,
   readStorage,
   readStorageResult,
@@ -61,6 +62,11 @@ function defineCollection(name, spec) {
 
   if (typeof key !== "string" || !key) {
     throw new Error(`Repository collection "${name}" has no STORAGE_KEYS entry.`);
+  }
+
+  // The kind lives in storage.js, where a backup is checked against it.
+  if (getStorageKeyKind(name) !== spec.kind) {
+    throw new Error(`Repository collection "${name}" and storage.js disagree on its kind.`);
   }
 
   return Object.freeze({

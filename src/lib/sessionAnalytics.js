@@ -26,8 +26,11 @@ import {
   getDraftSetCount,
   getExerciseLog,
   isBlank,
+  isSessionReadinessMissing,
   numberValue,
+  readDraftWeight,
 } from "./sessionNormalize.js";
+import { formatDecimal } from "./weightFormat.js";
 
 // Window of the Progress page's "recent" counters (30 days).
 export const recentWorkoutWindowDays = 30;
@@ -223,7 +226,7 @@ export function getSessionAnalytics(day, draft) {
     const totalSeconds = sumCount("seconds");
     const totalMeters = sumCount("meters");
     const weights = draftExercise.sets
-      .map((set) => normalizeWeight(set.weight))
+      .map((set) => readDraftWeight(set.weight))
       .filter((weight) => typeof weight === "number");
     const totalReps = reps.reduce((total, rep) => total + rep, 0);
     const averageWeight = weights.length
@@ -755,9 +758,9 @@ export function formatRecordLabel(record) {
     case "best_e1rm":
       return `e1RM ${formatKg(record.value)}`;
     case "best_weight":
-      return `top weight ${formatKg(record.value)}`;
+      return `top weight ${formatLoggedKg(record.value)}`;
     case "best_reps_at_weight":
-      return `${record.value} reps at ${typeof record.weight === "number" ? formatKg(record.weight) : "BW"}`;
+      return `${record.value} reps at ${typeof record.weight === "number" ? formatLoggedKg(record.weight) : "BW"}`;
     case "best_session_volume":
       return `session volume ${formatVolume(record.value)}`;
     case "best_time":
@@ -976,8 +979,20 @@ function distinctValues(records, field) {
   return [...new Set(records.map((record) => record[field]).filter(Boolean))];
 }
 
+/**
+ * The readiness check-in behind a session, or null when there was none. A
+ * session saved without a check-in carries a neutral placeholder that is never
+ * returned; only an older session without the flag may still be linked to a
+ * check-in of its date.
+ */
 export function getSessionReadinessForProgress(session, readinessByDate = {}) {
-  if (session?.readiness?.status) {
+  if (session?.readinessMissing === true || session?.readiness?.missing === true) {
+    return null;
+  }
+
+  const isMissing = isSessionReadinessMissing(session);
+
+  if (!isMissing && session?.readiness?.status) {
     return session.readiness;
   }
 
@@ -1009,7 +1024,8 @@ export function buildReadinessPerformanceAnalytics(sessionSummaries) {
   const linkedSessions = [];
 
   (sessionSummaries ?? []).forEach((session) => {
-    const status = session.readiness?.status;
+    const hasCheckIn = session.readinessMissing !== true && session.readiness?.missing !== true;
+    const status = hasCheckIn ? session.readiness?.status : null;
 
     if (status === "green" || status === "yellow" || status === "red") {
       statusCounts[status] += 1;
@@ -2156,7 +2172,7 @@ export function buildReadinessEntries(readinessByDate, sessions) {
 
   if (!entries.length) {
     sessions.forEach((session) => {
-      const readiness = session.readiness ?? (session.wellness ? interpretWellness(session.wellness) : null);
+      const readiness = getSessionReadinessForProgress(session);
 
       if (readiness && session.date) {
         entries.push({
@@ -2315,12 +2331,19 @@ export function formatReadinessAverage(value) {
   return Number.isFinite(value) ? `${value.toFixed(1)} / 5` : "No data";
 }
 
+// Calculated values (e1RM, averages): one decimal. A quarter-kilo value (61.25)
+// is shown as it is.
 export function formatKg(value) {
   if (!Number.isFinite(value)) {
     return "No kg data";
   }
 
-  return `${value % 1 === 0 ? value.toFixed(0) : value.toFixed(1)} kg`;
+  return `${formatDecimal(Number.isInteger(value * 4) ? value : value.toFixed(1))} kg`;
+}
+
+/** A weight as it was logged: "61.25 kg", never rounded to 61.3. */
+export function formatLoggedKg(value) {
+  return Number.isFinite(value) ? `${formatDecimal(value)} kg` : "No kg data";
 }
 
 export function formatVolume(value) {
@@ -2334,7 +2357,7 @@ export function formatVolume(value) {
 export function formatSetPerformance(set) {
   const weightText =
     typeof set.weight === "number"
-      ? formatKg(set.weight)
+      ? formatLoggedKg(set.weight)
       : set.weight === "BW"
         ? "BW"
         : "No kg";
@@ -2381,7 +2404,7 @@ export function formatBestWeightReps(set) {
   const repsText = Number.isFinite(set.reps) ? `${set.reps} reps` : "No reps";
 
   if (typeof set.weight === "number") {
-    return `${formatKg(set.weight)} x ${repsText}`;
+    return `${formatLoggedKg(set.weight)} x ${repsText}`;
   }
 
   if (set.weight === "BW") {

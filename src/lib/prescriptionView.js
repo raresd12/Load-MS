@@ -6,9 +6,11 @@
 import { workoutProgram } from "../config/workoutProgram.js";
 import { getMeasurementProfile } from "./measurement.js";
 import { getPrescriptionSourceLabel, resolvePrescription } from "./prescription.js";
-import { formatRest, formatWeight } from "./progression.js";
+import { formatRest, formatWeight, getLastExercisePerformance } from "./progression.js";
 import { getProgramBaseline, getProgramProgression } from "./programStorage.js";
+import { getSafeWebUrl } from "./safeUrl.js";
 import { getPlanExercise } from "./sessionNormalize.js";
+import { readStorage, readStorageText, STORAGE_KEYS } from "./storage.js";
 
 export function normalizeCoachWarnings(value) {
   if (!value) {
@@ -21,7 +23,44 @@ export function normalizeCoachWarnings(value) {
     .filter(Boolean);
 }
 
-export function getWorkoutExerciseRecommendation(programId, exercise, planExercise, planStatus) {
+// The stored sessions for a caller that passes none. Parsing the whole history
+// for every exercise card would be slow, so the parsed list is kept as long as
+// the stored text is the same. Read-only; the set lists are dropped because
+// the exercise logs hold the same sets.
+let storedSessions = { text: null, sessions: [] };
+
+function readStoredSessions() {
+  const text = readStorageText(STORAGE_KEYS.sessions);
+
+  if (text !== storedSessions.text) {
+    const sessions = readStorage(STORAGE_KEYS.sessions, []);
+
+    storedSessions = {
+      text,
+      sessions: (Array.isArray(sessions) ? sessions : [])
+        .filter((session) => session && typeof session === "object")
+        .map((session) =>
+          session.exercises && Object.keys(session.exercises).length ? { ...session, workoutSets: undefined } : session,
+        ),
+    };
+  }
+
+  return storedSessions.sessions;
+}
+
+/**
+ * The prescription of one exercise as the cards show it. `options`:
+ * - sessions: the saved sessions; default: read from storage. Used only to
+ *   see when the exercise was last performed and with what weight.
+ * - now: the time a break is measured to (default: the clock).
+ */
+export function getWorkoutExerciseRecommendation(
+  programId,
+  exercise,
+  planExercise,
+  planStatus,
+  { sessions = readStoredSessions(), now = new Date() } = {},
+) {
   const programExerciseId = exercise.programExerciseId ?? exercise.id;
   const progression = programId ? getProgramProgression(programId, programExerciseId) : null;
   const baseline = programId ? getProgramBaseline(programId, programExerciseId) : null;
@@ -31,6 +70,11 @@ export function getWorkoutExerciseRecommendation(programId, exercise, planExerci
     planExercise,
     baseline,
     planStatus,
+    lastPerformance: getLastExercisePerformance({
+      exercise: programId && !exercise.programId ? { ...exercise, programId } : exercise,
+      sessions,
+    }),
+    now,
   });
 
   return {
@@ -60,6 +104,9 @@ export function getWorkoutExerciseRecommendation(programId, exercise, planExerci
     // deload (decision H5-18) instead of the scaled one.
     override: resolved.override ?? null,
     deload: resolved.deload ?? null,
+    // { weeksAway, factor, baseWeight, normalWeight, message } after a break
+    // of more than three weeks; recommendedWeight already follows it.
+    comeback: resolved.comeback ?? null,
   };
 }
 
@@ -67,8 +114,9 @@ export function getWorkoutExerciseRecommendation(programId, exercise, planExerci
  * Resolves the prescription of every exercise of a day through the shared
  * resolver (decision 19.4-2) so Workouts, Workout Log and the saved planned
  * snapshot always agree. Returns a map keyed by exercise.id (programExerciseId).
+ * `options` are those of getWorkoutExerciseRecommendation.
  */
-export function resolveDayPrescriptions(programId, day, plan) {
+export function resolveDayPrescriptions(programId, day, plan, options) {
   return Object.fromEntries(
     (day?.exercises ?? []).map((exercise) => [
       exercise.id,
@@ -77,6 +125,7 @@ export function resolveDayPrescriptions(programId, day, plan) {
         exercise,
         getPlanExercise(plan, exercise.id),
         plan?.status,
+        options,
       ),
     ]),
   );
@@ -211,8 +260,9 @@ export function formatTechnicalValue(value) {
   return String(value).trim();
 }
 
+/** The exercise's video link when it is a plain web address, else "". */
 export function getExerciseVideoUrl(exercise) {
-  return formatTechnicalValue(exercise?.videoUrl) || formatTechnicalValue(exercise?.video_url);
+  return getSafeWebUrl(exercise?.videoUrl) || getSafeWebUrl(exercise?.video_url);
 }
 
 export function getWarmupItems(day) {
@@ -222,7 +272,7 @@ export function getWarmupItems(day) {
       name: formatTechnicalValue(item?.name),
       prescription: formatTechnicalValue(item?.prescription),
       notes: formatTechnicalValue(item?.notes),
-      videoUrl: formatTechnicalValue(item?.videoUrl) || formatTechnicalValue(item?.video_url),
+      videoUrl: getSafeWebUrl(item?.videoUrl) || getSafeWebUrl(item?.video_url),
     }))
     .filter((item) => item.name || item.prescription);
 }

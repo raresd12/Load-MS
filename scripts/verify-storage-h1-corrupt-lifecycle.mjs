@@ -196,12 +196,15 @@ try {
     assert.equal(restoredStorage.getItem(`${STORAGE_KEYS.setupCues}.corrupt-1`), "{corrupt");
     assert.ok(getStorageIssues().some((issue) => issue.key === STORAGE_KEYS.setupCues));
 
-    // Backups without corruptKeys (older exports) restore as before.
+    // Backups without corruptKeys (older exports): text can never be a map, so
+    // it is the unreadable text of that key and goes back as it was, flagged
+    // again, instead of becoming a valid but wrong value.
     const legacyStorage = installStorage();
     resetIssues();
     const { corruptKeys, ...legacyBackup } = backup;
     assert.equal(restoreLocalBackup(JSON.parse(JSON.stringify(legacyBackup))).valid, true);
-    assert.equal(legacyStorage.getItem(STORAGE_KEYS.setupCues), JSON.stringify("{corrupt"));
+    assert.equal(legacyStorage.getItem(STORAGE_KEYS.setupCues), "{corrupt");
+    assert.equal(readStorageResult(STORAGE_KEYS.setupCues, {}).corrupt, true);
     resetIssues();
   }
 

@@ -97,9 +97,13 @@ try {
   assert.equal(SECRET_STORAGE_KEYS.syncToken, TOKEN_KEY);
   assert.deepEqual(getSecretStorageKeys(), [GEMINI_KEY, TOKEN_KEY]);
   assert.ok(isSecretStorageKey(TOKEN_KEY));
-  assert.deepEqual({ ...DEVICE_STORAGE_KEYS }, { syncMeta: META_KEY, syncLease: LEASE_KEY });
+  assert.deepEqual({ ...DEVICE_STORAGE_KEYS }, {
+    syncMeta: META_KEY,
+    syncLease: LEASE_KEY,
+    backupReminder: "rpe-tracker.backup-reminder.v1",
+  });
   assert.ok(Object.isFrozen(DEVICE_STORAGE_KEYS));
-  assert.deepEqual(getDeviceStorageKeys(), [META_KEY, LEASE_KEY]);
+  assert.deepEqual(getDeviceStorageKeys(), [META_KEY, LEASE_KEY, "rpe-tracker.backup-reminder.v1"]);
   assert.ok(!tracked0.includes(LEASE_KEY), "the sync lease is never tracked (H6-18)");
   assert.ok(isDeviceStorageKey(META_KEY));
   assert.ok(!isDeviceStorageKey(TOKEN_KEY));

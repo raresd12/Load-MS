@@ -10,11 +10,11 @@ import { getPrograms } from "./programStorage.js";
 import { interpretWellness } from "./progression.js";
 import {
   average,
-  formatKg,
   getReadinessStatusLabel,
   getSessionSetRecords,
 } from "./sessionAnalytics.js";
-import { numberValue } from "./sessionNormalize.js";
+import { isSessionReadinessMissing, numberValue } from "./sessionNormalize.js";
+import { formatDecimal } from "./weightFormat.js";
 
 export function buildHistorySessionSummary(session, exerciseLookup) {
   const setRecords = getSessionSetRecords(session, exerciseLookup);
@@ -28,7 +28,7 @@ export function buildHistorySessionSummary(session, exerciseLookup) {
     dayName: session.dayName ?? loggedSets[0]?.dayName ?? "Workout",
     dayFocus: session.dayFocus ?? session.focus ?? loggedSets[0]?.dayFocus ?? "",
     programName: session.programName ?? resolveHistoryProgramName(session, loggedSets) ?? "No program saved",
-    readinessLabel: readiness ? formatHistoryReadiness(readiness) : "No data",
+    readinessLabel: readiness ? formatHistoryReadiness(readiness) : session.readiness || session.readinessMissing ? "No check-in" : "No data",
     sessionRpe,
     exerciseCount: exerciseGroups.length || getLegacyExerciseCount(session),
     setCount: loggedSets.length || numberValue(session.analytics?.loggedSetCount, 0),
@@ -96,7 +96,12 @@ export function isHistoryLoggedSet(set) {
   );
 }
 
+/** The check-in saved with the session, or null when it was saved without one. */
 export function getHistoryReadiness(session) {
+  if (isSessionReadinessMissing(session)) {
+    return null;
+  }
+
   if (session.readiness) {
     return session.readiness;
   }
@@ -191,7 +196,7 @@ export function formatHistoryDateTime(value) {
 
 export function formatHistoryWeight(weight) {
   if (typeof weight === "number") {
-    return formatKg(weight).replace(" kg", "kg");
+    return Number.isFinite(weight) ? `${formatDecimal(weight)}kg` : "-";
   }
 
   if (weight === "BW") {

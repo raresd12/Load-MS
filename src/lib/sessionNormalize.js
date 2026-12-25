@@ -7,6 +7,7 @@
 import { getMeasurementProfile } from "./measurement.js";
 import { wellnessMetrics } from "./progression.js";
 import { isBodyweightText, normalizeWeight } from "./sessionLog.js";
+import { formatDecimal, parseDecimal } from "./weightFormat.js";
 
 // Phase H5 (decisions H5-1 / H5-13): a draft set keeps ONE count field in
 // the exercise's measurement: `reps`, `seconds` or `meters`. A reps-only set
@@ -38,6 +39,32 @@ export function hasDraftSetData(set) {
   return ["reps", "seconds", "meters", "weight", "rpe"].some((field) => !isBlank(set?.[field]));
 }
 
+/** Anything typed for one exercise of a draft: a set value, a note or the pain flag. */
+export function hasDraftExerciseData(draftExercise) {
+  if (!draftExercise || typeof draftExercise !== "object") {
+    return false;
+  }
+
+  return (
+    draftExercise.painFlag === true ||
+    String(draftExercise.notes ?? "").trim().length > 0 ||
+    (Array.isArray(draftExercise.sets) ? draftExercise.sets : []).some(hasDraftSetData)
+  );
+}
+
+/**
+ * The exercises of a draft that `day` does not have any more (removed from the
+ * program after they were logged) and that hold data: [[exerciseId, draftExercise]].
+ * They stay in the draft and are saved with the workout.
+ */
+export function getRetainedDraftEntries(day, draft) {
+  const dayIds = new Set((day?.exercises ?? []).map((exercise) => exercise.id));
+
+  return Object.entries(draft?.exercises ?? {}).filter(
+    ([exerciseId, draftExercise]) => !dayIds.has(exerciseId) && hasDraftExerciseData(draftExercise),
+  );
+}
+
 export function createNeutralReadiness() {
   return {
     status: "yellow",
@@ -58,8 +85,14 @@ export function numberValue(value, fallback = 0) {
     return fallback;
   }
 
-  const parsed = Number(value);
+  // Typed text may use a decimal comma ("8,5").
+  const parsed = typeof value === "string" ? parseDecimal(value) : Number(value);
   return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+/** A typed or stored set weight: a number of kg, "BW", or null when blank / unreadable. */
+export function readDraftWeight(value) {
+  return typeof value === "string" && !isBodyweightText(value) ? parseDecimal(value) : normalizeWeight(value);
 }
 
 export function isBlank(value) {
@@ -70,8 +103,64 @@ export function isHalfStep(value) {
   return Math.abs(value * 2 - Math.round(value * 2)) < 0.0001;
 }
 
+// Hard limits of one logged set. They only catch typing slips (1000 instead of
+// 100), so they sit far above real training values.
+export const SET_VALUE_LIMITS = Object.freeze({
+  weight: Object.freeze({ min: 0, max: 1000, unit: "kg" }),
+  reps: Object.freeze({ min: 0, max: 200, unit: "reps" }),
+  seconds: Object.freeze({ min: 0, max: 7200, unit: "seconds" }),
+  meters: Object.freeze({ min: 0, max: 100000, unit: "meters" }),
+});
+
+/** True when a typed value is a number above the limit of its field. */
+export function isAboveSetLimit(field, value) {
+  const parsed = numberValue(value, null);
+  return parsed !== null && Boolean(SET_VALUE_LIMITS[field]) && parsed > SET_VALUE_LIMITS[field].max;
+}
+
+/** "That is more than 1000 kg. Please check the number." or null within the limit. */
+export function getSetLimitMessage(field, value) {
+  return isAboveSetLimit(field, value)
+    ? `That is more than ${SET_VALUE_LIMITS[field].max} ${SET_VALUE_LIMITS[field].unit}. Please check the number.`
+    : null;
+}
+
+export const MISSING_WEIGHT_MESSAGE = "Enter the weight in kg (0 if you used none).";
+
+/** True when a set of this exercise cannot be saved without a typed weight. */
+export function needsTypedWeight(exercise) {
+  const loadType = exercise?.loadType;
+  return loadType !== "bodyweight" && loadType !== "optionalExternal";
+}
+
+// A weight is worth a question when it is at least half as heavy again AND at
+// least 20 kg heavier than last time (100 -> 1000, 60 -> 160), or five times
+// heavier by 5 kg or more (a slipped digit on a light load, 2 -> 20). Normal
+// progress is a few kg, and a light dumbbell can double (5 -> 10) without
+// passing either rule. Without a last weight there is nothing to compare.
+const WEIGHT_JUMP = Object.freeze({ ratio: 1.5, minKg: 20, digitSlipRatio: 5, digitSlipMinKg: 5 });
+
+/** getWeightJumpNotice({ weight, lastWeight }) -> a short question for the user, or null. */
+export function getWeightJumpNotice({ weight, lastWeight } = {}) {
+  const next = readDraftWeight(weight);
+  const last = readDraftWeight(lastWeight);
+
+  if (typeof next !== "number" || typeof last !== "number" || last <= 0) {
+    return null;
+  }
+
+  const jump = next - last;
+  const isJump =
+    (next >= last * WEIGHT_JUMP.ratio && jump >= WEIGHT_JUMP.minKg) ||
+    (next >= last * WEIGHT_JUMP.digitSlipRatio && jump >= WEIGHT_JUMP.digitSlipMinKg);
+
+  return isJump
+    ? `${formatDecimal(next)} kg is a big jump from ${formatDecimal(last)} kg last time. Is that right?`
+    : null;
+}
+
 export function isValidRpeValue(value) {
-  const parsed = Number(value);
+  const parsed = numberValue(value, NaN);
   return Number.isFinite(parsed) && parsed >= 1 && parsed <= 10 && isHalfStep(parsed);
 }
 
@@ -90,17 +179,31 @@ export function isValidWeightEntry(value, exercise) {
     return false;
   }
 
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed >= 0;
+  return numberValue(value, -1) >= 0;
 }
 
 export function normalizeManualWeight(value) {
-  if (value === "" || value === null || value === undefined) {
-    return null;
+  return numberValue(value, null);
+}
+
+/**
+ * True when a saved session has no readiness check-in behind it. Such a
+ * session stores a neutral placeholder (Yellow 3.0) for the engine, which must
+ * never be shown or counted as a real check-in. Older sessions without the
+ * `readinessMissing` flag are recognised by the same placeholder with no
+ * snapshot and no wellness answers; any other stored value came from a check-in.
+ */
+export function isSessionReadinessMissing(session) {
+  if (session?.readinessMissing === true || session?.readiness?.missing === true) {
+    return true;
   }
 
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
+  if (session?.readinessSnapshot || session?.wellness) {
+    return false;
+  }
+
+  const readiness = session?.readiness;
+  return !readiness || (readiness.status === "yellow" && readiness.averageScore === 3);
 }
 
 export function normalizeWellness(wellness) {
@@ -253,8 +356,8 @@ export function mergeSavedDraft(baseDraft, savedDraft) {
     recoveryNotes: savedDraft.recoveryNotes ?? baseDraft.recoveryNotes,
     sessionRpe: savedDraft.sessionRpe ?? baseDraft.sessionRpe,
     sessionNotes: savedDraft.sessionNotes ?? baseDraft.sessionNotes,
-    exercises: Object.fromEntries(
-      Object.entries(baseDraft.exercises).map(([exerciseId, baseExercise]) => {
+    exercises: Object.fromEntries([
+      ...Object.entries(baseDraft.exercises).map(([exerciseId, baseExercise]) => {
         const savedExercise = savedDraft.exercises?.[exerciseId] ?? {};
 
         return [
@@ -280,7 +383,11 @@ export function mergeSavedDraft(baseDraft, savedDraft) {
           },
         ];
       }),
-    ),
+      // An exercise that left the program after it was logged stays as typed.
+      ...Object.entries(savedDraft.exercises ?? {}).filter(
+        ([exerciseId, savedExercise]) => !(exerciseId in baseDraft.exercises) && hasDraftExerciseData(savedExercise),
+      ),
+    ]),
   };
 }
 
@@ -312,7 +419,7 @@ export function normalizeExerciseLogs(day, draftExercises) {
         {
           programExerciseId: exercise.programExerciseId ?? exercise.id,
           exerciseId: exercise.libraryExerciseId ?? exercise.legacyExerciseId ?? exercise.id,
-          notes: draftExercise.notes.trim(),
+          notes: String(draftExercise.notes ?? "").trim(),
           painFlag: Boolean(draftExercise.painFlag),
           exerciseRPE,
           sets: draftExercise.sets.map((set) => {
@@ -320,7 +427,7 @@ export function normalizeExerciseLogs(day, draftExercises) {
 
             return {
               reps: isBlank(set.reps) ? null : numberValue(set.reps, 0),
-              weight: normalizeWeight(set.weight),
+              weight: readDraftWeight(set.weight),
               rpe: getSetRpe(set),
               // H5-13: the count of a timed / distance set lives in its own field.
               ...(count.field !== "reps" && !isBlank(count.value)
@@ -334,19 +441,39 @@ export function normalizeExerciseLogs(day, draftExercises) {
   );
 }
 
-export function validateDraft(day, draft) {
-  const errors = [];
+/**
+ * Every problem of a draft, in the order the messages are shown:
+ * [{ code, message, exerciseId, setIndex, field }]. `field` is the draft field
+ * to focus ("sessionRpe", "reps" / "seconds" / "meters", "weight", "rpe");
+ * exerciseId and setIndex are null for the session RPE. Codes: session_rpe,
+ * count_invalid, count_missing, count_too_high, weight_missing,
+ * weight_invalid, weight_too_high, rpe_missing, rpe_invalid, no_complete_set.
+ */
+export function validateDraftDetailed(day, draft) {
+  const problems = [];
   const sessionRpe = numberValue(draft.sessionRpe, NaN);
 
   if (!Number.isFinite(sessionRpe) || sessionRpe < 1 || sessionRpe > 10) {
-    errors.push("Session RPE needs a 1-10 score.");
+    problems.push({
+      code: "session_rpe",
+      message: "Session RPE needs a 1-10 score.",
+      exerciseId: null,
+      setIndex: null,
+      field: "sessionRpe",
+    });
   }
 
   if (day.type === "recovery") {
-    return errors;
+    return problems;
   }
 
-  let hasLoggedExerciseData = false;
+  // Sets of an exercise that left the program are saved too, so they count.
+  let hasLoggedExerciseData = getRetainedDraftEntries(day, draft).some(([, { sets }]) =>
+    (Array.isArray(sets) ? sets : []).some(
+      (set) =>
+        [set?.reps, set?.seconds, set?.meters].some((value) => !isBlank(value)) && !isBlank(set.weight) && !isBlank(set.rpe),
+    ),
+  );
 
   day.exercises.forEach((exercise) => {
     const draftExercise = draft.exercises[exercise.id];
@@ -357,6 +484,14 @@ export function validateDraft(day, draft) {
       const hasReps = !isBlank(count.value);
       const hasWeight = !isBlank(set.weight);
       const hasRpe = !isBlank(set.rpe);
+      const report = (code, field, text) =>
+        problems.push({
+          code,
+          message: `${exercise.name} set ${index + 1}: ${text}`,
+          exerciseId: exercise.id,
+          setIndex: index,
+          field,
+        });
 
       if (!hasReps && !hasWeight && !hasRpe) {
         return;
@@ -365,31 +500,32 @@ export function validateDraft(day, draft) {
       if (hasReps) {
         const reps = numberValue(count.value, NaN);
         if (!Number.isFinite(reps) || reps < 0) {
-          errors.push(`${exercise.name} set ${index + 1}: ${count.noun} must be 0 or higher.`);
+          report("count_invalid", count.field, `${count.noun} must be 0 or higher.`);
+        } else if (isAboveSetLimit(count.field, reps)) {
+          report("count_too_high", count.field, `${reps} ${count.noun} is more than ${SET_VALUE_LIMITS[count.field].max}. Please check the number.`);
         }
 
         if (!isValidWeightEntry(set.weight, exercise)) {
-          errors.push(`${exercise.name} set ${index + 1}: enter kg or BW.`);
+          report(hasWeight ? "weight_invalid" : "weight_missing", "weight", "enter kg or BW.");
         }
 
         if (!hasRpe) {
-          errors.push(`${exercise.name} set ${index + 1}: enter set RPE.`);
+          report("rpe_missing", "rpe", "enter set RPE.");
         }
       } else if (hasWeight) {
-        errors.push(`${exercise.name} set ${index + 1}: kg/BW was entered without ${count.noun}.`);
+        report("count_missing", count.field, `kg/BW was entered without ${count.noun}.`);
       } else if (hasRpe) {
-        errors.push(`${exercise.name} set ${index + 1}: set RPE was entered without ${count.noun}.`);
+        report("count_missing", count.field, `set RPE was entered without ${count.noun}.`);
       }
 
       if (hasWeight && !isValidWeightEntry(set.weight, exercise)) {
-        errors.push(`${exercise.name} set ${index + 1}: enter a valid kg value or BW.`);
+        report("weight_invalid", "weight", "enter a valid kg value or BW.");
+      } else if (hasWeight && isAboveSetLimit("weight", set.weight)) {
+        report("weight_too_high", "weight", `${formatDecimal(numberValue(set.weight, null))} kg is more than ${SET_VALUE_LIMITS.weight.max} kg. Please check the number.`);
       }
 
-      if (hasRpe) {
-        const setRpe = numberValue(set.rpe, NaN);
-        if (!isValidRpeValue(setRpe)) {
-          errors.push(`${exercise.name} set ${index + 1}: set RPE must be 1-10 in .5 steps.`);
-        }
+      if (hasRpe && !isValidRpeValue(set.rpe)) {
+        report("rpe_invalid", "rpe", "set RPE must be 1-10 in .5 steps.");
       }
 
       if (hasReps && hasWeight && hasRpe) {
@@ -399,10 +535,23 @@ export function validateDraft(day, draft) {
   });
 
   if (!hasLoggedExerciseData) {
-    errors.push("Log at least one complete set before generating recommendations.");
+    const firstExercise = day.exercises[0] ?? null;
+
+    problems.push({
+      code: "no_complete_set",
+      message: "Log at least one complete set before generating recommendations.",
+      exerciseId: firstExercise?.id ?? null,
+      setIndex: firstExercise ? 0 : null,
+      field: firstExercise ? getDraftSetCountField(firstExercise) : null,
+    });
   }
 
-  return errors;
+  return problems;
+}
+
+/** The messages of validateDraftDetailed; an empty array means the draft can be saved. */
+export function validateDraft(day, draft) {
+  return validateDraftDetailed(day, draft).map((problem) => problem.message);
 }
 
 export function createWorkoutSetLogs({ sessionId, programId, day, plan, draft }) {
@@ -428,7 +577,7 @@ export function createWorkoutSetLogs({ sessionId, programId, day, plan, draft })
       const count = getDraftSetCount(set, exercise);
       const actualReps = isBlank(set.reps) ? null : numberValue(set.reps, null);
       const actualCount = isBlank(count.value) ? null : numberValue(count.value, null);
-      const actualWeight = normalizeWeight(set.weight);
+      const actualWeight = readDraftWeight(set.weight);
       const actualRPE = getSetRpe(set);
 
       return {
@@ -494,29 +643,34 @@ export function getSetEntryValues(set, defaults) {
 }
 
 export function adjustInputValue(value, delta, { min = 0, max = Infinity } = {}) {
-  if (!isBlank(value) && !Number.isFinite(Number(value))) {
+  const currentValue = isBlank(value) ? 0 : parseDecimal(value);
+
+  if (currentValue === null) {
     return value;
   }
 
-  const currentValue = isBlank(value) ? 0 : Number(value);
-  const adjustedValue = Math.min(max, Math.max(min, currentValue + delta));
-  return Number.isInteger(adjustedValue)
-    ? String(adjustedValue)
-    : adjustedValue.toFixed(1);
+  return formatDecimal(Math.min(max, Math.max(min, currentValue + delta)));
 }
 
 export function validateSetEntry({ reps, weight, rpe }, exercise) {
   const errors = [];
 
   if (!isBlank(reps)) {
-    const parsedReps = Number(reps);
-    if (!Number.isFinite(parsedReps) || parsedReps < 0) {
+    if (!(numberValue(reps, -1) >= 0)) {
       errors.push("Reps must be 0 or higher.");
+    } else if (isAboveSetLimit("reps", reps)) {
+      errors.push(`Reps: ${getSetLimitMessage("reps", reps)}`);
     }
   }
 
-  if (!isBlank(weight) && !isValidWeightEntry(weight, exercise)) {
+  if (isBlank(weight)) {
+    if ((!isBlank(reps) || !isBlank(rpe)) && needsTypedWeight(exercise)) {
+      errors.push(MISSING_WEIGHT_MESSAGE);
+    }
+  } else if (!isValidWeightEntry(weight, exercise)) {
     errors.push("Kg must be a valid number or BW.");
+  } else if (isAboveSetLimit("weight", weight)) {
+    errors.push(`Weight: ${getSetLimitMessage("weight", weight)}`);
   }
 
   if (!isBlank(rpe) && !isValidRpeValue(rpe)) {

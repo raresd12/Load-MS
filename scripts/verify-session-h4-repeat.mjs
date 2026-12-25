@@ -94,7 +94,8 @@ function readAppState() {
 
 // App.jsx: basePlan -> activePlan (decision 19.4-2).
 function resolveActivePlan(nextPlans) {
-  return buildResolvedPlan(program.id, day, getPlanForDay(day, nextPlans[day.id]));
+  // The fixture's own day, so the wall clock never makes it a return after a break.
+  return buildResolvedPlan(program.id, day, getPlanForDay(day, nextPlans[day.id]), { now: new Date("2026-09-29T20:00:00.000Z") });
 }
 
 // Every set of every exercise logged at the top of the rep range, at the
@@ -347,7 +348,7 @@ try {
   // App.jsx uses the builder (no second copy of the session assembly)
   // ------------------------------------------------------------------
   const app = readFileSync(path.join(root, "src/App.jsx"), "utf8");
-  assert.ok(app.includes('import { buildWorkoutSaveBundle } from "./lib/workoutSave.js";'), "App.jsx imports the builder");
+  assert.match(app, /import \{[^}]*\bbuildWorkoutSaveBundle\b[^}]*\} from "\.\/lib\/workoutSave\.js";/, "App.jsx imports the builder");
   assert.ok(/=\s*buildWorkoutSaveBundle\(\{/.test(app), "saveWorkout calls the builder");
   assert.ok(app.includes("persistWorkoutSave(persistArgs)"), "saveWorkout persists the bundle's arguments");
   assert.ok(!/schemaVersion:\s*6/.test(app), "the session record is not assembled in App.jsx");
