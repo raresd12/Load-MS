@@ -461,3 +461,19 @@ The owner's answers to the launch audit: the app is open to everyone without an 
 | V1-Q2 | Chunk limit 230 -> 245 kB | The startup chunk is about 235 kB, under 75 kB compressed. |
 | V1-S1 | A reminder to save a copy | For someone without an account: after 3 workouts without a copy, then after 30 days if there is a new or edited workout; quiet for 14 days after "Not now". The times are device values (`rpe-tracker.backup-reminder.v1`): never in a backup or the sync, removed by a reset. After the first saved workout the app asks the browser to keep its storage. |
 | V1-T1 | The rest timer is plain data in the shell | `appUiState.restTimer` holds fixed times (`src/lib/restTimer.js`), so the rest goes on across pages and a reload. Two soft notes at the end (`restSound.js`, prepared by the tap that saved the set, can be turned off), vibration where there is one, and the screen stays on during a rest (`useScreenAwake`). A rest that ended while the app was away is shown, not announced late. |
+
+## Decisions recorded for the simple view (2026-12-25)
+
+The product is aimed at beginners and casual lifters. The owner asked for an app without technical terms.
+
+| # | Decision | Detail |
+|---|---|---|
+| LS-1 | Two views over the same data | `appUiState.viewMode` is `"simple"` or `"detailed"` (`resolveViewMode` in `src/lib/simpleMode.js`; pages read it with `useViewMode`). A device never used before starts simple; a device with any data and no stored choice stays detailed, so existing users see what they had. The switch is in Settings -> View and changes no workout, plan or progression. The simple view shows no RPE, volume, deload or readiness wording and hides the coach controls; its screens are in `src/components/simple/*`. The engine is untouched: the simple view only words its decisions. |
+| LS-2 | Effort is asked in words and stored as RPE | One set: Very easy 6, Easy 7, Good 8, Hard 9, Max 10, each with the reps left; the tap saves the set. The whole workout has its own scale (4, 6, 7, 8, 9), because the engine blocks every increase from a session RPE of 9: "Hard" is 8 and only "Too much" is 9. An RPE logged in the detailed view reads as the closest word, the harder one on a tie. |
+| LS-3 | First run: two questions, then a plan | Level and days a week (`pickPlan`). No goal question: the app has nothing it would change, so asking would only cost sign-ups. "I train seriously" leads to the detailed view. Skipping is for people with an account or a backup. |
+| LS-4 | Starter plans are installed on choice, never seeded | `src/config/starterPrograms.js` (2, 3 and 4 days) uses only built-in Library exercises that have a video, with unique day ids and no preset loads. `installStarterProgramChecked` adds the chosen one in one checked batch, add-only by id, and makes it active. They are protected defaults, and `syncSeeds.js` knows them (H6-38). |
+| LS-5 | One exercise open at a time | After a set is saved the open exercise moves to the top, clear of the rest timer; after its last set the next one opens. No rest timer starts after the last set of the workout, and correcting a saved set starts none (both views). |
+| LS-6 | Both views ship in the startup chunk | The simple screens are the first thing a new user sees, so they open offline at once; only Progress is lazy. The chunk limit follows (replaces V1-Q2); the 15 % rule of the bundle fixture holds. |
+| LS-7 | One product name, Load MS | Same decision as V1-N2. |
+
+Fixture for all of them: `verify-simple-mode.mjs`.

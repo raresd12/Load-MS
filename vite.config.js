@@ -56,7 +56,7 @@ export default defineConfig({
       manifest: {
         name: "Load MS",
         short_name: "Load MS",
-        description: "Plan your training, log every set and see what to lift next.",
+        description: "Simple workout plans that grow with you. Log a set in seconds and see your progress.",
         lang: "en",
         categories: ["fitness", "health", "sports"],
         theme_color: "#0a0a0f",
@@ -150,7 +150,7 @@ export default defineConfig({
             // changes every release.
             {
               name: "app-data",
-              test: /[\\/]src[\\/](data[\\/]exerciseLibraryContent|config[\\/]workoutProgram)\.js$/,
+              test: /[\\/]src[\\/](data[\\/]exerciseLibraryContent|config[\\/](workoutProgram|starterPrograms))\.js$/,
               priority: 5,
             },
           ],
@@ -167,9 +167,9 @@ export default defineConfig({
     // Visual refresh (decision HV-12): the shorter class strings bring
     // ProgramPage to 203.2 kB, so the 15 % rule caps the limit at 233;
     // 230 keeps about 27 kB of headroom.
-    // First public version (decision V1-Q2): the rest timer, the backup
-    // reminder, unfinished workouts and the size of the history bring the
-    // startup chunk to about 235 kB, still under 75 kB compressed.
-    chunkSizeWarningLimit: 245,
+    // Simple view (decision LS-6): both views of the training path are in the
+    // startup chunk so either opens offline at once; it is the largest chunk
+    // at 219 kB, so the 15 % rule caps the limit at 251 (replaces V1-Q2).
+    chunkSizeWarningLimit: 250,
   },
 });

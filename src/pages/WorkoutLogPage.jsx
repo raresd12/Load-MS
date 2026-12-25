@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Activity, Save } from "lucide-react";
 import { getReadinessCopy } from "../components/readiness/readinessCopy.js";
+import SimpleRecap from "../components/simple/SimpleRecap.jsx";
+import SimpleWorkoutLog, { SimpleSessionFeedback } from "../components/simple/SimpleWorkoutLog.jsx";
+import { useViewMode } from "../components/simple/ViewModeContext.jsx";
 import Metric from "../components/ui/Metric.jsx";
 import SectionShell from "../components/ui/SectionShell.jsx";
 import CompletedWorkoutTable from "../components/workout/CompletedWorkoutTable.jsx";
@@ -10,6 +13,7 @@ import RetainedExercises from "../components/workout/RetainedExercises.jsx";
 import TodayReadinessSummary from "../components/workout/TodayReadinessSummary.jsx";
 import { workoutProgram } from "../config/workoutProgram.js";
 import { numberValue } from "../lib/sessionNormalize.js";
+import { toPlainProblems } from "../lib/simpleMode.js";
 
 const SESSION_RPE_FIELD_ID = "session-rpe";
 
@@ -83,9 +87,11 @@ export default function WorkoutLogPage({
   saveError,
   scrollTarget,
   recap,
+  recapPlan = null,
   onUpdateRecoveryActivity,
   onUpdateSessionField,
   onSaveSet,
+  onClearSet,
   onTogglePainFlag,
   onSetOverride,
   onClearOverride,
@@ -93,11 +99,15 @@ export default function WorkoutLogPage({
   onGoToWorkouts,
   onGoToHistory,
   onDismissRecap,
+  onGoHome,
   onScrollTargetHandled,
   onSave,
 }) {
+  const { isSimple } = useViewMode();
   const exerciseRefs = useRef({});
   const [highlightedExerciseId, setHighlightedExerciseId] = useState(null);
+  // Simple view: the exercise that another page or a problem line asks to open.
+  const [openRequest, setOpenRequest] = useState(null);
 
   // A refused save names what is missing; tapping a line goes there.
   function showProblem(problem) {
@@ -109,6 +119,12 @@ export default function WorkoutLogPage({
     }
 
     const programExerciseId = exercise.programExerciseId ?? exercise.id;
+
+    if (isSimple) {
+      setOpenRequest({ programExerciseId, setIndex: problem.setIndex });
+      return;
+    }
+
     exerciseRefs.current[programExerciseId]?.scrollIntoView({ behavior: "auto", block: "center" });
     setHighlightedExerciseId(programExerciseId);
   }
@@ -151,6 +167,58 @@ export default function WorkoutLogPage({
     scrollTarget?.requestedAt,
     onScrollTargetHandled,
   ]);
+
+  const plainProblems = useMemo(() => toPlainProblems(validationProblems), [validationProblems]);
+
+  if (isSimple && recap) {
+    return (
+      <SimpleRecap
+        recap={recap}
+        day={day}
+        generatedPlan={recapPlan}
+        onDismiss={() => {
+          onDismissRecap();
+          onGoHome();
+        }}
+        onGoToHistory={onGoToHistory}
+      />
+    );
+  }
+
+  if (isSimple) {
+    return (
+      <form onSubmit={(event) => event.preventDefault()} noValidate className="space-y-4">
+        {day.type === "recovery" ? (
+          <RecoveryDay
+            day={day}
+            draft={draft}
+            onUpdateRecoveryActivity={onUpdateRecoveryActivity}
+            onUpdateSessionField={onUpdateSessionField}
+          />
+        ) : (
+          <SimpleWorkoutLog
+            key={day.id}
+            day={day}
+            plan={plan}
+            draft={draft}
+            exerciseRefs={exerciseRefs}
+            openRequest={openRequest ?? scrollTarget}
+            lastWeights={lastWeights}
+            onSaveSet={onSaveSet}
+            onClearSet={onClearSet}
+            onTogglePainFlag={onTogglePainFlag}
+          />
+        )}
+        <RetainedExercises title="No longer in your plan, saved with this workout" exercises={retainedExercises} />
+        <SimpleSessionFeedback id={SESSION_RPE_FIELD_ID} draft={draft} onUpdateSessionField={onUpdateSessionField} />
+        <ValidationSummary problems={plainProblems} title="Almost there" onShowProblem={showProblem} />
+        <WorkoutSaveErrorNotice saveError={saveError} />
+        <button type="button" onClick={onSave} className="focus-ring btn btn-primary min-h-14 w-full text-base">
+          Finish workout
+        </button>
+      </form>
+    );
+  }
 
   return (
     <form onSubmit={(event) => event.preventDefault()} noValidate className="space-y-5">
@@ -262,7 +330,7 @@ function WorkoutSaveErrorNotice({ saveError }) {
  * (finding #0). It takes the focus, so a screen reader reads it and the fixed
  * bars never hide it.
  */
-function ValidationSummary({ problems, onShowProblem }) {
+function ValidationSummary({ problems, title = "Not saved yet. Finish this first:", onShowProblem }) {
   const summaryRef = useRef(null);
   // Coming back to the page with an old refusal must not move it.
   const handledProblemsRef = useRef(problems);
@@ -286,7 +354,7 @@ function ValidationSummary({ problems, onShowProblem }) {
 
   return (
     <section ref={summaryRef} tabIndex={-1} role="alert" className="card border border-bad/40 outline-none">
-      <p className="font-semibold text-bad">Not saved yet. Finish this first:</p>
+      <p className="font-semibold text-bad">{title}</p>
       <ul className="mt-2 divide-y divide-line">
         {problems.slice(0, 6).map((problem) => (
           <li key={problem.message}>

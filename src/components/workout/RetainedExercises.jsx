@@ -1,5 +1,7 @@
 import { formatHistorySetCount } from "../../lib/coachControlsView.js";
 import { formatHistoryWeight } from "../../lib/historyView.js";
+import { describeEffort } from "../../lib/simpleMode.js";
+import { useViewMode } from "../simple/ViewModeContext.jsx";
 
 /**
  * Exercises that left the program after they were logged (finding #49): shown,
@@ -7,6 +9,8 @@ import { formatHistoryWeight } from "../../lib/historyView.js";
  * getRetainedSessionExercises / getRetainedDraftExercises.
  */
 export default function RetainedExercises({ title, exercises }) {
+  const { isSimple } = useViewMode();
+
   if (!exercises.length) {
     return null;
   }
@@ -23,7 +27,7 @@ export default function RetainedExercises({ title, exercises }) {
                 <li key={`${set.setNumber ?? index}-${index}`}>
                   Set {set.setNumber ?? index + 1}: {formatHistorySetCount(set)}
                   {set.weight === null || set.weight === undefined ? "" : ` x ${formatHistoryWeight(set.weight)}`}
-                  {Number.isFinite(set.rpe) ? ` | RPE ${set.rpe}` : ""}
+                  {Number.isFinite(set.rpe) ? ` | ${isSimple ? describeEffort(set.rpe) : `RPE ${set.rpe}`}` : ""}
                 </li>
               ))}
             </ul>

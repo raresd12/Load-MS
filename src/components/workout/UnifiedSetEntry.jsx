@@ -4,6 +4,7 @@ import StepperInput from "./StepperInput.jsx";
 import { getActionScrollDelta } from "../../lib/scrollClearance.js";
 import { adjustInputValue, getWeightJumpNotice } from "../../lib/sessionNormalize.js";
 import {
+  DOUBLE_TAP_MS,
   getNextSetIndex,
   getSetEntryLabels,
   getSetEntryProfile,
@@ -13,9 +14,6 @@ import {
   toDraftSetPatch,
   validateSetEntryValues,
 } from "../../lib/setEntryView.js";
-
-// Saving moves on to the next set, so a double tap must not save that one too.
-const DOUBLE_TAP_MS = 400;
 
 /**
  * Scrolls the page so `actionBottom` ends above the fixed bottom bars (bottom

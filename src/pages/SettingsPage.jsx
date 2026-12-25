@@ -3,6 +3,8 @@ import { ChevronDown, Download, Trash2, Upload } from "lucide-react";
 import AccountSyncCard from "../components/account/AccountSyncCard.jsx";
 import AppInfoCard from "../components/settings/AppInfoCard.jsx";
 import StorageSpaceNotice from "../components/settings/StorageSpaceNotice.jsx";
+import ViewModeCard from "../components/simple/ViewModeCard.jsx";
+import { useViewMode } from "../components/simple/ViewModeContext.jsx";
 import { downloadBackupFile } from "../lib/backupFile.js";
 import {
   getTrackedStorageKeys,
@@ -16,6 +18,7 @@ import {
 import { recordBackupSaved } from "../lib/storageHealth.js";
 
 export default function SettingsPage() {
+  const { isSimple } = useViewMode();
   const fileInputRef = useRef(null);
   const [exportMessage, setExportMessage] = useState("");
   const [exportError, setExportError] = useState("");
@@ -135,6 +138,7 @@ export default function SettingsPage() {
       </section>
 
       <StorageSpaceNotice onExportData={handleExportData} />
+      <ViewModeCard />
 
       <AccountSyncCard onExportData={handleExportData} onSignedInChange={setAccountSignedIn} />
 
@@ -297,6 +301,7 @@ export default function SettingsPage() {
 
       <AppInfoCard />
 
+      {!isSimple && (
       <details className="card py-2">
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-text-1">
           Local data groups included in backups
@@ -313,6 +318,7 @@ export default function SettingsPage() {
           ))}
         </div>
       </details>
+      )}
     </div>
   );
 }

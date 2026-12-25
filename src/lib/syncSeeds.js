@@ -1,4 +1,4 @@
-import { buildDefaultSeedCollections, fillBuiltInLibraryTexts } from "./programStorage.js";
+import { buildDefaultSeedCollections, buildStarterSeedCollections, fillBuiltInLibraryTexts } from "./programStorage.js";
 import { getCollection } from "./repository.js";
 import { canonicalJson, recordIdOf, recordKey } from "./syncRecords.js";
 
@@ -56,9 +56,10 @@ export function getDefaultSeedIndex() {
   }
 
   const index = new Map();
-  const collections = buildDefaultSeedCollections();
+  // Starter plans (decision LS-4) are built-in records too, once installed.
+  const collections = [buildDefaultSeedCollections(), buildStarterSeedCollections()].flatMap(Object.entries);
 
-  for (const [name, list] of Object.entries(collections)) {
+  for (const [name, list] of collections) {
     const descriptor = getCollection(name);
 
     if (!descriptor?.syncable || !Array.isArray(list)) {

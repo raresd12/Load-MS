@@ -173,6 +173,9 @@ export function getSetSlotDefaults({ exercise, planExercise, sets, index, profil
   return previousSet ? { ...defaults, weight: formWeightFromStored(previousSet.weight, profile) } : defaults;
 }
 
+// Saving moves on to the next set, so a double tap must not save that one too.
+export const DOUBLE_TAP_MS = 400;
+
 /** The set to log next: the first empty one, or the last when all are logged. */
 export function getNextSetIndex(sets) {
   const index = sets.findIndex(isSetEntryEmpty);

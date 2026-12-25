@@ -10,9 +10,16 @@ import {
   Home,
   MoreHorizontal,
   Settings,
+  Smile,
   TriangleAlert,
 } from "lucide-react";
 import DaySelect from "./components/nav/DaySelect.jsx";
+import Onboarding from "./components/simple/Onboarding.jsx";
+import SimpleCheckIn from "./components/simple/SimpleCheckIn.jsx";
+import SimpleHome from "./components/simple/SimpleHome.jsx";
+import SimplePlans from "./components/simple/SimplePlans.jsx";
+import SimpleWorkouts from "./components/simple/SimpleWorkouts.jsx";
+import { ViewModeContext } from "./components/simple/ViewModeContext.jsx";
 import LazyPageBoundary from "./components/ui/LazyPageBoundary.jsx";
 import BackupReminderCard from "./components/workout/BackupReminderCard.jsx";
 import RestTimerBar from "./components/workout/RestTimerBar.jsx";
@@ -54,6 +61,7 @@ import {
   getProgramState,
   getPrograms,
   importProgramShare,
+  installStarterProgramChecked,
   persistWorkoutSave,
   removeExerciseFromNextPlans,
   saveProgramDraft,
@@ -77,7 +85,10 @@ import {
   startRestTimer,
 } from "./lib/restTimer.js";
 import { getBeatLastCue } from "./lib/sessionAnalytics.js";
+import { hasSetEntryValue } from "./lib/setEntryView.js";
 import { buildResolvedPlan, rebuildSessionFromEdits } from "./lib/sessionEdit.js";
+import { isFreshDevice, resolveViewMode, shouldShowOnboarding, VIEW_MODES } from "./lib/simpleMode.js";
+import { getStarterProgram } from "./config/starterPrograms.js";
 import {
   createDefaultWellness,
   createDraft,
@@ -135,6 +146,7 @@ const lazyPages = createLazyPages({
     program: () => import("./pages/ProgramPage.jsx"),
     library: () => import("./pages/LibraryPage.jsx"),
     progress: () => import("./pages/ProgressPage.jsx"),
+    simpleProgress: () => import("./components/simple/SimpleProgress.jsx"),
     history: () => import("./pages/HistoryPage.jsx"),
     settings: () => import("./pages/SettingsPage.jsx"),
   },
@@ -186,7 +198,31 @@ const moreTabs = [
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
-const secondaryTabIds = new Set(moreTabs.map((tab) => tab.id));
+// Simple view (decision LS-1): the same pages under everyday names; Progress
+// is one tap away and the check-in moves to More and the Home card.
+const simpleTabs = [
+  { id: "dashboard", label: "Home", icon: Home },
+  { id: "workouts", label: "Plan", icon: ClipboardList },
+  { id: "workout-log", label: "Workout", icon: Dumbbell },
+  { id: "progress", label: "Progress", icon: BarChart3 },
+];
+
+const simpleMoreTabs = [
+  { id: "readiness", label: "Check-in", icon: Smile },
+  { id: "program", label: "My plan", icon: ClipboardList },
+  { id: "library", label: "Exercises", icon: BookOpen },
+  { id: "history", label: "Past workouts", icon: History },
+  { id: "settings", label: "Settings", icon: Settings },
+];
+
+const NAVIGATION = {
+  detailed: { desktop: tabs, mobile: mobilePrimaryTabs, more: moreTabs },
+  simple: {
+    desktop: [...simpleTabs, ...simpleMoreTabs],
+    mobile: [...simpleTabs, { id: "more", label: "More", icon: MoreHorizontal }],
+    more: simpleMoreTabs,
+  },
+};
 
 const dayScopedTabs = new Set(["workout-log"]);
 
@@ -297,6 +333,30 @@ export default function App() {
   );
   const [selectedDayId, setSelectedDayId] = useState(
     () => appUiState.selectedDayId ?? activeProgramDays[0]?.id ?? workoutProgram.cycleOrder[0],
+  );
+  // Decisions LS-1 / LS-3: decided once per launch, so logging the first
+  // workout never flips the view; the choice itself lives in appUiState.
+  const [isFresh] = useState(() =>
+    isFreshDevice({
+      sessions,
+      readinessByDate,
+      workoutDrafts,
+      programs: allPrograms,
+      activeProgramId,
+      hasAccount: Boolean(readSecret(SECRET_STORAGE_KEYS.syncToken)),
+    }),
+  );
+  const viewMode = resolveViewMode(appUiState, isFresh);
+  const isSimple = viewMode === VIEW_MODES.simple;
+  const navigation = NAVIGATION[viewMode];
+  const secondaryTabIds = new Set(navigation.more.map((tab) => tab.id));
+  const [isChangingPlan, setIsChangingPlan] = useState(false);
+  const viewModeContext = useMemo(
+    () => ({
+      mode: viewMode,
+      setMode: (mode) => setAppUiState((current) => ({ ...current, viewMode: mode })),
+    }),
+    [viewMode, setAppUiState],
   );
   const [activeTab, setActiveTab] = useState(
     () => (isValidTab(appUiState.activeTab) ? appUiState.activeTab : "dashboard"),
@@ -419,6 +479,7 @@ export default function App() {
   const ProgramPage = lazyPages.getComponent("program");
   const LibraryPage = lazyPages.getComponent("library");
   const ProgressPage = lazyPages.getComponent("progress");
+  const SimpleProgress = lazyPages.getComponent("simpleProgress");
   const HistoryPage = lazyPages.getComponent("history");
   const SettingsPage = lazyPages.getComponent("settings");
 
@@ -900,6 +961,46 @@ export default function App() {
     return result;
   }
 
+  /** The answers of the first-run questions, or of "change plan" (decision LS-3). */
+  function handleFinishOnboarding({ programId, viewMode: nextViewMode, level, daysPerWeek }) {
+    if (getStarterProgram(programId)) {
+      const installed = installStarterProgramChecked(programId);
+
+      if (!installed.ok) {
+        return installed;
+      }
+    }
+
+    const result = handleSetActiveProgram(programId);
+
+    if (result.ok) {
+      setAppUiState((current) => ({
+        ...current,
+        viewMode: nextViewMode,
+        onboarding: { completedAt: new Date().toISOString(), level, daysPerWeek },
+      }));
+      setPostWorkoutRecap(null);
+      setIsChangingPlan(false);
+      openTab("dashboard");
+    }
+
+    return result;
+  }
+
+  function handleSkipOnboarding() {
+    setAppUiState((current) => ({
+      ...current,
+      viewMode: VIEW_MODES.simple,
+      onboarding: { completedAt: new Date().toISOString(), skipped: true },
+    }));
+    openTab("settings");
+  }
+
+  function openPlanQuestions() {
+    window.scrollTo(0, 0);
+    setIsChangingPlan(true);
+  }
+
   function handleDuplicateProgram(programId) {
     const result = duplicateProgram(programId);
 
@@ -1226,6 +1327,24 @@ export default function App() {
   function handleSaveSet(exerciseId, setIndex, values) {
     updateSetEntry(exerciseId, setIndex, values);
 
+    // Nothing left to rest for after the last set of the workout (LS-5), and a
+    // corrected set starts no new rest.
+    const isSavedSlot = (dayExercise, index) => dayExercise.id === exerciseId && index === setIndex;
+    const isLastSet = selectedDay.exercises.every((dayExercise) =>
+      (draft.exercises[dayExercise.id]?.sets ?? []).every(
+        (set, index) => isSavedSlot(dayExercise, index) || hasSetEntryValue(set),
+      ),
+    );
+
+    if (isLastSet) {
+      setRestTimer(null);
+      return;
+    }
+
+    if (hasSetEntryValue(draft.exercises[exerciseId]?.sets?.[setIndex])) {
+      return;
+    }
+
     const exercise = selectedDay.exercises.find((dayExercise) => dayExercise.id === exerciseId);
     const nextTimer = startRestTimer({
       rest: getPlanExercise(activePlan, exerciseId)?.restSeconds ?? exercise?.restSeconds,
@@ -1421,7 +1540,18 @@ export default function App() {
     requestPersistentStorage();
   }
 
+  if (isChangingPlan || shouldShowOnboarding(appUiState, isFresh)) {
+    return (
+      <Onboarding
+        onFinish={handleFinishOnboarding}
+        onSkip={isChangingPlan ? null : handleSkipOnboarding}
+        onCancel={isChangingPlan ? () => setIsChangingPlan(false) : null}
+      />
+    );
+  }
+
   return (
+    <ViewModeContext.Provider value={viewModeContext}>
     <div className="app-clip-x min-h-screen">
       <header className="safe-top mx-auto flex w-full max-w-6xl flex-col gap-4 px-3 pb-4 [--safe-top-pad:1rem] min-[390px]:px-4 sm:gap-5 sm:px-6 sm:pb-5 sm:[--safe-top-pad:1.25rem] lg:px-8">
         <h1 className="flex items-center gap-2.5 text-[20px] font-semibold leading-tight text-text-1">
@@ -1431,7 +1561,7 @@ export default function App() {
           Load MS
         </h1>
 
-        {dayScopedTabs.has(activeTab) && (
+        {dayScopedTabs.has(activeTab) && !(isSimple && postWorkoutRecap) && (
           <DaySelect
             days={activeProgramDays}
             selectedDayId={selectedDayId}
@@ -1459,13 +1589,43 @@ export default function App() {
         <div key={activeTab} className="page-enter">
         {activeTab === "dashboard" && (
           <>
-          <UnfinishedWorkoutsCard
-            workouts={unfinishedWorkouts}
-            activeProgramId={activeProgramId}
-            onOpen={handleOpenUnfinishedWorkout}
-            onDiscard={handleDiscardUnfinishedWorkout}
+            <UnfinishedWorkoutsCard
+              workouts={unfinishedWorkouts}
+              activeProgramId={activeProgramId}
+              onOpen={handleOpenUnfinishedWorkout}
+              onDiscard={handleDiscardUnfinishedWorkout}
+            />
+            <BackupReminderCard sessions={sessions} />
+          </>
+        )}
+
+        {activeTab === "dashboard" && isSimple && (
+          <SimpleHome
+            selectedDay={selectedDay}
+            activeProgram={activeProgram}
+            activeProgramDays={activeProgramDays}
+            nextRecommendedDay={nextRecommendedDay}
+            nextPlans={nextPlans}
+            sessions={sessions}
+            todayReadinessEntry={todayReadinessEntry}
+            todayReadinessSummary={todayReadinessSummary}
+            deloadModel={deloadModel}
+            onApplyDeload={handleApplyDeload}
+            onDismissDeload={handleDismissDeload}
+            onEndDeload={handleEndDeload}
+            onGoToReadiness={() => openTab("readiness")}
+            onStartWorkout={(dayId) => {
+              handleSelectDay(dayId);
+              openTab("workouts");
+            }}
+            onGoToWorkoutLog={(dayId) => {
+              setPostWorkoutRecap(null);
+              handleOpenWorkoutLog(dayId);
+            }}
           />
-          <BackupReminderCard sessions={sessions} />
+        )}
+
+        {activeTab === "dashboard" && !isSimple && (
           <DashboardPage
             selectedDay={selectedDay}
             activeProgram={activeProgram}
@@ -1486,10 +1646,21 @@ export default function App() {
             }}
             onGoToWorkoutLog={(dayId) => handleOpenWorkoutLog(dayId)}
           />
-          </>
         )}
 
-        {activeTab === "readiness" && (
+        {activeTab === "readiness" && isSimple && (
+          <SimpleCheckIn
+            savedEntry={todayReadinessEntry}
+            wellness={readinessDraft}
+            readiness={readinessDraftSummary}
+            saveMessage={readinessSaveMessage}
+            onSave={saveTodayReadiness}
+            onUpdateWellness={updateWellness}
+            onDone={() => openTab("dashboard")}
+          />
+        )}
+
+        {activeTab === "readiness" && !isSimple && (
           <ReadinessPage
             todayDateKey={todayDateKey}
             savedEntry={todayReadinessEntry}
@@ -1507,7 +1678,30 @@ export default function App() {
           />
         )}
 
-        {activeTab === "workouts" && (
+        {activeTab === "workouts" && isSimple && (
+          <SimpleWorkouts
+            day={selectedDay}
+            days={activeProgramDays}
+            selectedDayId={selectedDayId}
+            activeProgram={activeProgram}
+            nextRecommendedDay={nextRecommendedDay}
+            plan={basePlan}
+            todayDateKey={todayDateKey}
+            setupCues={setupCues}
+            deloadModel={deloadModel}
+            onApplyDeload={handleApplyDeload}
+            onDismissDeload={handleDismissDeload}
+            onEndDeload={handleEndDeload}
+            onSelectDay={handleSelectDay}
+            onOpenWorkoutLog={(dayId) => {
+              setPostWorkoutRecap(null);
+              handleOpenWorkoutLog(dayId);
+            }}
+            onChangePlan={openPlanQuestions}
+          />
+        )}
+
+        {activeTab === "workouts" && !isSimple && (
           <WorkoutsPage
             day={selectedDay}
             days={activeProgramDays}
@@ -1547,9 +1741,11 @@ export default function App() {
             saveError={saveError}
             scrollTarget={workoutLogTarget}
             recap={postWorkoutRecap}
+            recapPlan={lastGeneratedPlan}
             onUpdateRecoveryActivity={updateRecoveryActivity}
             onUpdateSessionField={updateSessionField}
             onSaveSet={handleSaveSet}
+            onClearSet={updateSetEntry}
             onTogglePainFlag={toggleExercisePainFlag}
             onSetOverride={handleSetExerciseOverride}
             onClearOverride={handleClearExerciseOverride}
@@ -1557,12 +1753,30 @@ export default function App() {
             onGoToWorkouts={() => openTab("workouts")}
             onGoToHistory={() => openTab("history")}
             onDismissRecap={() => setPostWorkoutRecap(null)}
+            onGoHome={() => openTab("dashboard")}
             onScrollTargetHandled={() => setWorkoutLogTarget(null)}
             onSave={saveWorkout}
           />
         )}
 
-        {activeTab === "progress" && (
+        {activeTab === "progress" && isSimple && (
+          <LazyPageBoundary pageLabel="Progress" onRetry={() => retryLazyPage("simpleProgress")}>
+            <Suspense fallback={<PageLoadingFallback />}>
+              <SimpleProgress
+                sessions={sessions}
+                readinessByDate={readinessByDate}
+                programs={allPrograms}
+                activeProgram={activeProgram}
+                activeProgramDays={activeProgramDays}
+                exerciseLibrary={exerciseLibrary}
+                onGoToHistory={() => openTab("history")}
+                onStart={() => openTab("workout-log")}
+              />
+            </Suspense>
+          </LazyPageBoundary>
+        )}
+
+        {activeTab === "progress" && !isSimple && (
           <LazyPageBoundary pageLabel="Progress" onRetry={() => retryLazyPage("progress")}>
             <Suspense fallback={<PageLoadingFallback />}>
               <ProgressPage
@@ -1578,7 +1792,18 @@ export default function App() {
           </LazyPageBoundary>
         )}
 
-        {activeTab === "program" && (
+        {activeTab === "program" && isSimple && (
+          <SimplePlans
+            programs={programs}
+            activeProgram={activeProgram}
+            activeProgramDays={activeProgramDays}
+            onSetActiveProgram={handleSetActiveProgram}
+            onChangePlan={openPlanQuestions}
+            onUseDetailedView={() => viewModeContext.setMode(VIEW_MODES.detailed)}
+          />
+        )}
+
+        {activeTab === "program" && !isSimple && (
           <LazyPageBoundary pageLabel="Program" onRetry={() => retryLazyPage("program")}>
             <Suspense fallback={<PageLoadingFallback />}>
               <ProgramPage
@@ -1642,7 +1867,7 @@ export default function App() {
         )}
 
         {activeTab === "more" && (
-          <MorePage tabs={moreTabs} onSelectTab={openTab} onPreloadTab={preloadTab} />
+          <MorePage tabs={navigation.more} onSelectTab={openTab} onPreloadTab={preloadTab} />
         )}
         </div>
       </main>
@@ -1664,7 +1889,7 @@ export default function App() {
         className="safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-line bg-bg-bar px-2 pt-2 [--safe-bottom-pad:0.5rem] sm:px-3 sm:pt-3 sm:[--safe-bottom-pad:0.75rem]"
       >
         <div className="mx-auto grid max-w-md grid-cols-5 gap-1.5 max-[359px]:gap-1 sm:hidden">
-          {mobilePrimaryTabs.map((tab) => {
+          {navigation.mobile.map((tab) => {
             const Icon = tab.icon;
             const isActive =
               activeTab === tab.id ||
@@ -1689,7 +1914,7 @@ export default function App() {
         </div>
 
         <div className="mx-auto hidden max-w-6xl grid-cols-9 gap-2 sm:grid">
-          {tabs.map((tab) => {
+          {navigation.desktop.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
 
@@ -1712,5 +1937,6 @@ export default function App() {
         </div>
       </nav>
     </div>
+    </ViewModeContext.Provider>
   );
 }

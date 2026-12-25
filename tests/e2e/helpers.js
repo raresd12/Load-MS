@@ -66,6 +66,7 @@ export const MAIN_TABS = ["Dashboard", "Readiness", "Workouts", "Log"];
 export const MORE_TABS = ["Program", "Library", "Progress", "History", "Settings"];
 
 export const SESSIONS_KEY = "rpe-tracker.sessions.v1";
+export const UI_STATE_KEY = "rpe-tracker.app-ui-state.v1";
 
 /**
  * Every test fails on a console error, an uncaught exception, a blocked
@@ -113,8 +114,16 @@ export const test = base.extend({
 const navigation = (page) => page.getByRole("navigation", { name: TEXT.mainNavigation });
 const exact = (name) => ({ name, exact: true });
 
-/** Opens the app and waits until it is on screen. */
+/**
+ * Opens the app in the detailed view and waits until it is on screen. A new
+ * device starts with the questions of the simple view (simple.spec.js).
+ */
 export async function openApp(page, url = "/") {
+  await page.addInitScript((key) => {
+    if (localStorage.getItem(key) === null) {
+      localStorage.setItem(key, JSON.stringify({ viewMode: "detailed", onboarding: { completedAt: "2026-01-01T00:00:00.000Z" } }));
+    }
+  }, UI_STATE_KEY);
   await page.goto(url);
   await expect(navigation(page)).toBeVisible();
 }

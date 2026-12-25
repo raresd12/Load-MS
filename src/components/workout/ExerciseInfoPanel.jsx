@@ -43,7 +43,7 @@ export function CheckVideoLink({ exercise, className = "", emptyLabel = "Check V
   );
 }
 
-export default function ExerciseInfoPanel({ exercise, setupCue, className = "", onClose }) {
+export default function ExerciseInfoPanel({ exercise, setupCue, className = "", onClose, isSimple = false }) {
   const primaryInfoFields = [
     ["Setup", exercise.setup || setupCue],
     ["How To Do It", exercise.howToDoIt],
@@ -52,8 +52,11 @@ export default function ExerciseInfoPanel({ exercise, setupCue, className = "", 
   ];
   const secondaryInfoFields = [
     ["Execution Tips", exercise.executionTips],
-    ["Why It's There", exercise.whyItsThere],
-    ["Progression / Regression", exercise.progressionRegression],
+    // The simple view keeps only what helps while doing the exercise (LS-1).
+    ...(isSimple ? [] : [
+      ["Why It's There", exercise.whyItsThere],
+      ["Progression / Regression", exercise.progressionRegression],
+    ]),
     ["Safety Notes", exercise.safetyNotes],
   ];
   const hasVideoUrl = Boolean(getExerciseVideoUrl(exercise));
@@ -90,7 +93,7 @@ export default function ExerciseInfoPanel({ exercise, setupCue, className = "", 
 
       <details className="mt-2 rounded-control border border-line bg-surface-1">
         <summary className="focus-ring flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-3 py-2 text-xs font-semibold text-text-2">
-          More coaching notes
+          {isSimple ? "More tips" : "More coaching notes"}
           <ChevronDown aria-hidden="true" size={14} className="disclosure-chevron text-text-2" />
         </summary>
         <div className="grid gap-2 border-t border-line p-2 md:grid-cols-2 xl:grid-cols-4">
