@@ -183,6 +183,8 @@ for (const file of ["src/App.jsx", ...pages, ...workoutComponents]) {
 }
 
 // 5. Copy is unchanged: every visible string of every page on main is still there.
+// One exception, the product name (decision LS-7): RPE Tracker -> Load MS.
+const renamed = (text) => text.replaceAll("RPE Tracker", "Load MS");
 let compared = 0;
 const probe = git(["--version"]);
 const base = probe.status === 0 ? ["main", "origin/main"].find((ref) => git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).status === 0) : null;
@@ -198,7 +200,7 @@ if (!base) {
     const now = copyStrings(read(page), page);
     for (const text of copyStrings(normalise(before.stdout), `${base}:${page}`)) {
       compared += 1;
-      if (!now.has(text)) {
+      if (!now.has(text) && !now.has(renamed(text))) {
         missing.push(`${page}: ${JSON.stringify(text)}`);
       }
     }

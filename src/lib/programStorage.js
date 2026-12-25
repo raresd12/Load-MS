@@ -2,6 +2,7 @@ import {
   athleticAestheticBasketballProgram,
   workoutProgram,
 } from "../config/workoutProgram.js";
+import { getStarterProgram, starterPrograms } from "../config/starterPrograms.js";
 import { exerciseLibraryContentBatches } from "../data/exerciseLibraryContent.js";
 import {
   readStorage,
@@ -820,6 +821,55 @@ export function buildDefaultSeedCollections(createdAt = "1970-01-01T00:00:00.000
   applySeedLibraryContent(state, changedFields, [...seed.libraryExercises, ...basketballSeed.libraryExercises]);
 
   return state;
+}
+
+function buildStarterProgramSeed(starter, createdAt = nowIso()) {
+  return buildProgramSeedFromConfig(starter, { programId: starter.id, isDefault: true }, createdAt);
+}
+
+/**
+ * The records installStarterProgramChecked writes for every starter plan, as
+ * { collectionName: list }, with one fixed time (decision LS-4). Pure, for the
+ * sync's default comparison (H6-38), like buildDefaultSeedCollections.
+ */
+export function buildStarterSeedCollections(createdAt = "1970-01-01T00:00:00.000Z") {
+  const state = Object.fromEntries(Object.keys(SEED_STATE_FIELDS).map((field) => [field, []]));
+  starterPrograms.forEach((starter) => {
+    applyProgramSeed(state, new Set(), { ...buildStarterProgramSeed(starter, createdAt), libraryExercises: [] });
+  });
+  return state;
+}
+
+/**
+ * Decision LS-4: adds a starter plan (add-only by id, so a plan that is
+ * already there keeps its earned progress) and makes it active, in one
+ * checked batch. Returns { ok: true, programId } or { ok: false, error, code }.
+ */
+export function installStarterProgramChecked(programId) {
+  const starter = getStarterProgram(programId);
+
+  if (!starter) {
+    return { ok: false, error: "Program not found.", programId: null };
+  }
+
+  if (getCorruptSeedStorageKeys().length) {
+    return { ok: false, error: "Some saved data could not be read, so the plan was not added.", programId: null };
+  }
+
+  const state = readSeedState();
+  const changedFields = new Set();
+  const seed = buildStarterProgramSeed(starter);
+  applyProgramSeed(state, changedFields, seed);
+  applySeedLibraryContent(state, changedFields, seed.libraryExercises);
+
+  const writeResult = writeStorageBatch([
+    ...buildSeedEntries(state, changedFields),
+    { key: STORAGE_KEYS.activeProgramId, value: starter.id },
+  ]);
+
+  return writeResult.ok
+    ? { ok: true, programId: starter.id }
+    : { ok: false, error: writeResult.error, code: writeResult.code, programId: null };
 }
 
 function resolveActiveProgramIdInMemory(programs) {
@@ -2456,7 +2506,7 @@ export function validateProgramShare(share) {
   }
 
   if (share.type !== PROGRAM_SHARE_TYPE) {
-    return { valid: false, error: "This file is not an RPE Tracker program share." };
+    return { valid: false, error: "This file is not a Load MS program share." };
   }
 
   if (!share.program || typeof share.program !== "object" || !String(share.program.name ?? "").trim()) {

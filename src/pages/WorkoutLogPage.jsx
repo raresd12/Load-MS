@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Activity, Save } from "lucide-react";
 import { getReadinessCopy } from "../components/readiness/readinessCopy.js";
+import SimpleRecap from "../components/simple/SimpleRecap.jsx";
+import SimpleWorkoutLog, { SimpleSessionFeedback } from "../components/simple/SimpleWorkoutLog.jsx";
+import { useViewMode } from "../components/simple/ViewModeContext.jsx";
 import Metric from "../components/ui/Metric.jsx";
 import SectionShell from "../components/ui/SectionShell.jsx";
 import CompletedWorkoutTable from "../components/workout/CompletedWorkoutTable.jsx";
@@ -10,7 +13,9 @@ import RestTimerBar from "../components/workout/RestTimerBar.jsx";
 import TodayReadinessSummary from "../components/workout/TodayReadinessSummary.jsx";
 import { workoutProgram } from "../config/workoutProgram.js";
 import { resolveRestSeconds } from "../lib/rest.js";
+import { hasSetEntryValue } from "../lib/setEntryView.js";
 import { getPlanExercise, numberValue } from "../lib/sessionNormalize.js";
+import { toPlainError } from "../lib/simpleMode.js";
 
 function WorkoutLogSummary({
   day,
@@ -80,6 +85,7 @@ export default function WorkoutLogPage({
   saveError,
   scrollTarget,
   recap,
+  recapPlan = null,
   onUpdateRecoveryActivity,
   onUpdateSessionField,
   onSaveSet,
@@ -90,9 +96,11 @@ export default function WorkoutLogPage({
   onGoToWorkouts,
   onGoToHistory,
   onDismissRecap,
+  onGoHome,
   onScrollTargetHandled,
   onSave,
 }) {
+  const { isSimple } = useViewMode();
   const exerciseRefs = useRef({});
   const [highlightedExerciseId, setHighlightedExerciseId] = useState(null);
   const [restTimer, setRestTimer] = useState(null);
@@ -105,7 +113,14 @@ export default function WorkoutLogPage({
     // Decision 19.4-3: a [min, max] rest range starts the timer at max (F6).
     const rest = resolveRestSeconds(planExercise?.restSeconds ?? exercise?.restSeconds);
 
-    if (rest.seconds > 0) {
+    // Simple view: nothing left to rest for after the last set of the workout.
+    const isLastSet = isSimple && day.exercises.every((dayExercise) =>
+      (draft.exercises[dayExercise.id]?.sets ?? []).every((set, index) =>
+        (dayExercise.id === exerciseId && index === setIndex) || hasSetEntryValue(set)));
+
+    if (isLastSet) {
+      setRestTimer(null);
+    } else if (rest.seconds > 0) {
       const startedAt = Date.now();
       setRestTimer({
         key: startedAt,
@@ -132,6 +147,12 @@ export default function WorkoutLogPage({
         endsAt: currentTimer.startedAt + currentTimer.restMin * 1000,
       };
     });
+  }
+
+  function extendRest() {
+    setRestTimer((currentTimer) =>
+      currentTimer ? { ...currentTimer, endsAt: currentTimer.endsAt + 30000 } : currentTimer,
+    );
   }
 
   useEffect(() => {
@@ -172,6 +193,60 @@ export default function WorkoutLogPage({
     scrollTarget?.requestedAt,
     onScrollTargetHandled,
   ]);
+
+  if (isSimple && recap) {
+    return (
+      <SimpleRecap
+        recap={recap}
+        day={day}
+        generatedPlan={recapPlan}
+        onDismiss={() => {
+          onDismissRecap();
+          onGoHome();
+        }}
+        onGoToHistory={onGoToHistory}
+      />
+    );
+  }
+
+  if (isSimple) {
+    return (
+      <form onSubmit={(event) => event.preventDefault()} noValidate className={`space-y-4 ${restTimer ? "pb-28" : ""}`}>
+        {day.type === "recovery" ? (
+          <RecoveryDay
+            day={day}
+            draft={draft}
+            onUpdateRecoveryActivity={onUpdateRecoveryActivity}
+            onUpdateSessionField={onUpdateSessionField}
+          />
+        ) : (
+          <SimpleWorkoutLog
+            key={day.id}
+            day={day}
+            plan={plan}
+            draft={draft}
+            exerciseRefs={exerciseRefs}
+            targetExerciseId={scrollTarget?.programExerciseId ?? null}
+            onSaveSet={handleSaveSet}
+            onClearSet={onSaveSet}
+            onTogglePainFlag={onTogglePainFlag}
+          />
+        )}
+        <RestTimerBar
+          timer={restTimer}
+          onDismiss={() => setRestTimer(null)}
+          onUseMin={useMinimumRest}
+          onExtend={extendRest}
+        />
+        <SimpleSessionFeedback draft={draft} onUpdateSessionField={onUpdateSessionField} />
+        <ValidationSummary errors={[...new Set(validationErrors.map(toPlainError))]} title="Almost there" />
+        <WorkoutSaveErrorNotice saveError={saveError} />
+        <button type="button" onClick={onSave} className="focus-ring btn btn-primary min-h-14 w-full text-base">
+          Finish workout
+        </button>
+      </form>
+    );
+  }
 
   return (
     <form onSubmit={(event) => event.preventDefault()} noValidate className="space-y-5">
@@ -230,13 +305,7 @@ export default function WorkoutLogPage({
         timer={restTimer}
         onDismiss={() => setRestTimer(null)}
         onUseMin={useMinimumRest}
-        onExtend={() =>
-          setRestTimer((currentTimer) =>
-            currentTimer
-              ? { ...currentTimer, endsAt: currentTimer.endsAt + 30000 }
-              : currentTimer,
-          )
-        }
+        onExtend={extendRest}
       />
 
       <SessionFeedback draft={draft} onUpdateSessionField={onUpdateSessionField} />
@@ -285,14 +354,14 @@ function WorkoutSaveErrorNotice({ saveError }) {
   );
 }
 
-function ValidationSummary({ errors }) {
+function ValidationSummary({ errors, title = null }) {
   if (!errors.length) {
     return null;
   }
 
   return (
     <section className="card border border-bad/40">
-      <p className="font-semibold text-bad">Finish the required log fields before saving.</p>
+      <p className="font-semibold text-bad">{title ?? <>Finish the required log fields before saving.</>}</p>
       <ul className="mt-2 space-y-1 text-sm font-medium text-text-1">
         {errors.slice(0, 6).map((error) => (
           <li key={error}>{error}</li>

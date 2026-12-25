@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Info } from "lucide-react";
+import { useViewMode } from "../components/simple/ViewModeContext.jsx";
 import ExerciseInfoPanel, { AiTechniqueBadge } from "../components/workout/ExerciseInfoPanel.jsx";
 import {
   getVisibleGoalTags,
@@ -11,6 +12,7 @@ import { formatTechnicalValue } from "../lib/prescriptionView.js";
 import { getStoredSetupCue } from "../lib/sessionNormalize.js";
 
 export default function LibraryPage({ exercises, setupCues, onLibraryChange }) {
+  const { isSimple } = useViewMode();
   const [searchQuery, setSearchQuery] = useState("");
   const [filters, setFilters] = useState({
     category: "",
@@ -60,12 +62,14 @@ export default function LibraryPage({ exercises, setupCues, onLibraryChange }) {
   return (
     <div className="space-y-4">
       <section className="card p-3 min-[430px]:p-4">
-        <p className="label-accent">
+        {!isSimple && <p className="label-accent">
           Exercise Library
-        </p>
-        <h2 className="mt-1 text-[22px] font-semibold text-text-1">Library</h2>
+        </p>}
+        <h2 className="mt-1 text-[22px] font-semibold text-text-1">{isSimple ? "Exercises" : "Library"}</h2>
         <p className="mt-2 text-sm font-semibold leading-6 text-text-2">
+          {isSimple ? "Look up any exercise: how to do it, tips and a video." : <>
           Technique reference only. Program sets, reps, kg, RPE and rest stay in ProgramExercise records.
+          </>}
         </p>
 
         <label className="mt-4 block">
@@ -78,10 +82,11 @@ export default function LibraryPage({ exercises, setupCues, onLibraryChange }) {
             onChange={(event) => setSearchQuery(event.target.value)}
             className="focus-ring min-h-12 field w-full"
             placeholder="Search by name, muscle, equipment, cue"
+            {...(isSimple ? { placeholder: "Name or muscle" } : {})}
           />
         </label>
 
-        <div className="relative -mx-3 mt-3 overflow-x-auto px-3 pb-1 min-[430px]:-mx-4 min-[430px]:px-4">
+        {!isSimple && <div className="relative -mx-3 mt-3 overflow-x-auto px-3 pb-1 min-[430px]:-mx-4 min-[430px]:px-4">
           <div className="flex min-w-max gap-2">
             <LibraryFilterSelect
               label="Category"
@@ -121,7 +126,7 @@ export default function LibraryPage({ exercises, setupCues, onLibraryChange }) {
               Clear
             </button>
           </div>
-        </div>
+        </div>}
       </section>
 
       <div className="flex items-center justify-between gap-3">
@@ -152,9 +157,9 @@ export default function LibraryPage({ exercises, setupCues, onLibraryChange }) {
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <span className="pill">
+                    {!isSimple && <span className="pill">
                       {exercise.category || "category"}
-                    </span>
+                    </span>}
                     <span className="pill">
                       {exercise.equipment || "equipment"}
                     </span>
@@ -166,7 +171,7 @@ export default function LibraryPage({ exercises, setupCues, onLibraryChange }) {
 
                 {formatTechnicalValue(exercise.mainCue) && (
                   <p className="mt-3 rounded-block bg-accent-tint px-3 py-2 text-sm font-semibold text-accent-soft">
-                    Main cue: {exercise.mainCue}
+                    {!isSimple && <>Main cue: </>}{exercise.mainCue}
                   </p>
                 )}
 
@@ -176,7 +181,7 @@ export default function LibraryPage({ exercises, setupCues, onLibraryChange }) {
                   className="focus-ring btn btn-ghost mt-3 flex min-h-11 w-full items-center justify-center gap-2 px-3"
                 >
                   <Info aria-hidden="true" size={16} />
-                  {isOpen ? "Close Details" : "View Details"}
+                  {isSimple ? (isOpen ? "Close" : "How to do it") : isOpen ? "Close Details" : "View Details"}
                 </button>
 
                 {isOpen && isAiTechniqueDraftEntry(exercise) && (
@@ -204,6 +209,7 @@ export default function LibraryPage({ exercises, setupCues, onLibraryChange }) {
                   <ExerciseInfoPanel
                     exercise={exercise}
                     setupCue={setupCue}
+                    isSimple={isSimple}
                     className="mt-3"
                     onClose={() => setOpenExerciseId(null)}
                   />
@@ -214,9 +220,9 @@ export default function LibraryPage({ exercises, setupCues, onLibraryChange }) {
         </section>
       ) : (
         <section className="card">
-          <p className="font-semibold text-text-1">No exercises match those filters.</p>
+          <p className="font-semibold text-text-1">{isSimple ? "Nothing found." : <>No exercises match those filters.</>}</p>
           <p className="mt-1 text-sm font-semibold text-text-2">
-            Clear filters or search a broader term.
+            {isSimple ? "Try a shorter word." : <>Clear filters or search a broader term.</>}
           </p>
         </section>
       )}

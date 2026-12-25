@@ -1,12 +1,18 @@
+import { useViewMode } from "../components/simple/ViewModeContext.jsx";
+
 export default function MorePage({ tabs: morePageTabs, onSelectTab, onPreloadTab }) {
+  const { isSimple } = useViewMode();
+
   return (
     <section className="space-y-4">
+      {!isSimple && (
       <div className="card p-3 min-[430px]:p-4">
         <p className="label-accent">
           More
         </p>
         <h2 className="mt-1 text-[22px] font-semibold text-text-1">Navigation</h2>
       </div>
+      )}
 
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {morePageTabs.map((tab) => {
@@ -27,9 +33,11 @@ export default function MorePage({ tabs: morePageTabs, onSelectTab, onPreloadTab
               </span>
               <span className="min-w-0">
                 <span className="block text-sm font-semibold text-text-1">{tab.label}</span>
+                {!isSimple && (
                 <span className="block text-xs font-semibold text-text-2">
                   Open {tab.label}
                 </span>
+                )}
               </span>
             </button>
           );

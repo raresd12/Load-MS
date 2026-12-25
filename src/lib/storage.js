@@ -903,7 +903,7 @@ export function validateLocalBackup(backup) {
   }
 
   if (backup.app !== BACKUP_APP_ID) {
-    return { valid: false, error: "This file is not an RPE Tracker backup." };
+    return { valid: false, error: "This file is not a Load MS backup." };
   }
 
   if (!backup.data || typeof backup.data !== "object" || Array.isArray(backup.data)) {
@@ -915,7 +915,7 @@ export function validateLocalBackup(backup) {
   const recognizedKeys = backupKeys.filter((key) => trackedKeys.has(key));
 
   if (!recognizedKeys.length) {
-    return { valid: false, error: "Backup file does not contain recognized RPE Tracker data." };
+    return { valid: false, error: "Backup file does not contain recognized Load MS data." };
   }
 
   return {
