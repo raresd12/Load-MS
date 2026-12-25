@@ -1,6 +1,7 @@
 import { TEXT, expect, readStoredSessions, test } from "./helpers.js";
 
 test("a new person answers two questions, trains in plain words and sees the week move", async ({ page }) => {
+  await page.clock.install();
   await page.goto("/");
   await page.getByRole("button", { name: /just starting/i }).click();
   await page.getByRole("button", { name: /3 days/i }).click();
@@ -21,6 +22,8 @@ test("a new person answers two questions, trains in plain words and sees the wee
 
       await expect(effort).toHaveAccessibleName(`How hard was set ${number}?`);
       await effort.getByRole("button", { name: /^Good/ }).click();
+      // Two sets in less than DOUBLE_TAP_MS count as one tap.
+      await page.clock.fastForward(1000);
     }
   }
 
