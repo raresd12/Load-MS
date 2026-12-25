@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import { ChevronDown, Download, Trash2, Upload } from "lucide-react";
 import AccountSyncCard from "../components/account/AccountSyncCard.jsx";
+import ViewModeCard from "../components/simple/ViewModeCard.jsx";
+import { useViewMode } from "../components/simple/ViewModeContext.jsx";
 import { getLocalDateKey } from "../lib/date.js";
 import {
   createLocalBackup,
@@ -14,6 +16,7 @@ import {
 } from "../lib/storage.js";
 
 export default function SettingsPage() {
+  const { isSimple } = useViewMode();
   const fileInputRef = useRef(null);
   const [exportMessage, setExportMessage] = useState("");
   const [exportError, setExportError] = useState("");
@@ -35,7 +38,7 @@ export default function SettingsPage() {
 
     try {
       const backup = createLocalBackup();
-      const fileName = `rpe-tracker-backup-${getLocalDateKey()}.json`;
+      const fileName = `load-ms-backup-${getLocalDateKey()}.json`;
       const blob = new Blob([JSON.stringify(backup, null, 2)], {
         type: "application/json",
       });
@@ -142,6 +145,8 @@ export default function SettingsPage() {
         )}
       </section>
 
+      <ViewModeCard />
+
       <AccountSyncCard onExportData={handleExportData} onSignedInChange={setAccountSignedIn} />
 
       <section className="card p-3 min-[430px]:p-4">
@@ -206,7 +211,7 @@ export default function SettingsPage() {
           <div className="mt-4 rounded-block bg-warn-tint p-3">
             <p className="text-sm font-semibold text-warn">Confirm import</p>
             <p className="mt-1 text-sm font-semibold leading-6 text-warn">
-              Import `{pendingImport.fileName}` and replace local RPE Tracker data on this device?
+              Import `{pendingImport.fileName}` and replace local Load MS data on this device?
             </p>
             <p className="mt-2 text-xs font-semibold text-warn">
               Recognized data groups: {pendingImport.validation.recognizedKeys.length}
@@ -301,6 +306,7 @@ export default function SettingsPage() {
         )}
       </section>
 
+      {!isSimple && (
       <details className="card py-2">
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-text-1">
           Local data groups included in backups
@@ -317,6 +323,7 @@ export default function SettingsPage() {
           ))}
         </div>
       </details>
+      )}
     </div>
   );
 }

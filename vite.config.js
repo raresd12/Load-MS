@@ -15,9 +15,9 @@ export default defineConfig({
       registerType: "prompt",
       includeAssets: ["icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png"],
       manifest: {
-        name: "Load MS / RPE Tracker",
+        name: "Load MS",
         short_name: "Load MS",
-        description: "A local RPE-based workout tracker for training, readiness, and progression.",
+        description: "Simple workout plans that grow with you. Log a set in seconds and see your progress.",
         theme_color: "#0a0a0f",
         background_color: "#0a0a0f",
         display: "standalone",
@@ -104,7 +104,7 @@ export default defineConfig({
             // changes every release.
             {
               name: "app-data",
-              test: /[\\/]src[\\/](data[\\/]exerciseLibraryContent|config[\\/]workoutProgram)\.js$/,
+              test: /[\\/]src[\\/](data[\\/]exerciseLibraryContent|config[\\/](workoutProgram|starterPrograms))\.js$/,
               priority: 5,
             },
           ],
@@ -121,6 +121,9 @@ export default defineConfig({
     // Visual refresh (decision HV-12): the shorter class strings bring
     // ProgramPage to 203.2 kB, so the 15 % rule caps the limit at 233;
     // 230 keeps about 27 kB of headroom.
-    chunkSizeWarningLimit: 230,
+    // Simple view (decision LS-6): both views of the training path are in the
+    // startup chunk so either opens offline at once; it is now the largest
+    // chunk at 254 kB (74 kB gzip), and 275 keeps about 20 kB of headroom.
+    chunkSizeWarningLimit: 275,
   },
 });

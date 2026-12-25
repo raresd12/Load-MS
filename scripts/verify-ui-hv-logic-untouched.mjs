@@ -18,6 +18,8 @@ import { fileURLToPath } from "node:url";
 // Phase H6 (accounts and sync) changes src/lib on purpose: its library files
 // and the two storage fixtures it extends are listed below (decision H6-42),
 // and every other src/lib file is still held to HV-8.
+// The simple view (decisions LS-1 to LS-7) adds src/lib/simpleMode.js, installs
+// starter plans from programStorage.js and lets syncSeeds.js know them.
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -40,9 +42,12 @@ const H6_FIXTURE_CHANGES = new Set([
   "scripts/verify-ui-hv-logic-untouched.mjs",
   "scripts/verify-ui-hv-review-fixes.mjs",
 ]);
+const LS_LIB_CHANGES = new Set(["src/lib/programStorage.js", "src/lib/storage.js", "src/lib/syncSeeds.js"]);
+const LS_NEW_LIB_FILES = new Set(["src/lib/simpleMode.js"]);
+const LS_FIXTURE_CHANGES = new Set(["scripts/verify-ui-hv-pages.mjs", "scripts/verify-ui-hv-logic-untouched.mjs"]);
 const isAllowedLibChange = ({ file, status }) =>
-  (status === "M" && (ALLOWED_LIB_CHANGES.has(file) || H6_LIB_CHANGES.has(file))) ||
-  ((status === "A" || status === "?") && H6_NEW_LIB_FILES.has(file));
+  (status === "M" && (ALLOWED_LIB_CHANGES.has(file) || H6_LIB_CHANGES.has(file) || LS_LIB_CHANGES.has(file))) ||
+  ((status === "A" || status === "?") && (H6_NEW_LIB_FILES.has(file) || LS_NEW_LIB_FILES.has(file)));
 const ALLOWED_FIXTURE_CHANGES = new Set([
   "scripts/verify-ui-h3-wiring.mjs",
   "scripts/verify-ui-h3-library-strip.mjs",
@@ -144,7 +149,7 @@ const libViolations = [
 assert.deepEqual(libViolations, [], `src/lib changed versus ${base} (presentation-only phase): ${libViolations.join(", ")}`);
 
 const fixtureViolations = changes
-  .filter(({ file, status }) => file.startsWith("scripts/") && status !== "A" && !ALLOWED_FIXTURE_CHANGES.has(file) && !H6_FIXTURE_CHANGES.has(file))
+  .filter(({ file, status }) => file.startsWith("scripts/") && status !== "A" && !ALLOWED_FIXTURE_CHANGES.has(file) && !H6_FIXTURE_CHANGES.has(file) && !LS_FIXTURE_CHANGES.has(file))
   .map(({ status, file }) => `${status} ${file}`);
 assert.deepEqual(fixtureViolations, [], `existing fixtures changed versus ${base} outside the HV-8 list: ${fixtureViolations.join(", ")}`);
 
